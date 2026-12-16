@@ -1,7 +1,7 @@
 /* Mis cuentas — PWA. Todo se guarda en este dispositivo (IndexedDB + copia en localStorage). */
 'use strict';
 (() => {
-const VERSION = '1.2.0';
+const VERSION = '1.3.0';
 
 /* ================= utilidades ================= */
 const $ = s => document.querySelector(s);
@@ -26,6 +26,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const num = v => { let s = String(v ?? '').trim().replace(/[\s€]/g, ''); if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.'); else if (/^\d{1,3}(\.\d{3})+$/.test(s)) s = s.replace(/\./g, ''); const n = parseFloat(s); return isFinite(n) ? r2(n) : NaN; };
 const sum = a => a.reduce((x, y) => x + (+y || 0), 0);
 const dec = n => String(r2(n)).replace('.', ',');
+const cents = n => Number.isInteger(r2(n)) ? String(r2(n)) : r2(n).toFixed(2).replace('.', ',');
 const FREQ = {3:'Cada trimestre', 6:'Cada semestre', 12:'Cada año', 0:'Una sola vez'};
 const CHEV = '<svg class="chev" width="9" height="15" viewBox="0 0 9 15" aria-hidden="true"><path d="M1.5 1.5l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const SHARE = '<svg class="share" width="18" height="20" viewBox="0 0 18 22" aria-label="Compartir"><path d="M9 14V2M5 6l4-4 4 4M4 9H2v11h14V9h-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
@@ -70,7 +71,7 @@ function normalize(d) {
   s.goals = Array.isArray(s.goals) ? s.goals : [];
   s.goals.forEach(g => { g.log = Array.isArray(g.log) ? g.log : []; g.base = +g.base || 0; g.target = +g.target || 0; });
   s.challenges = Array.isArray(s.challenges) ? s.challenges : [];
-  s.challenges.forEach(c => { c.marks = c.marks && typeof c.marks === 'object' ? c.marks : {}; });
+  s.challenges.forEach(c => { c.marks = c.marks && typeof c.marks === 'object' ? c.marks : {}; if (c.type === 'wheel') c.spins = c.spins || {}; if (c.type === 'advent') { c.opened = c.opened || {}; c.items = Array.isArray(c.items) ? c.items : []; } });
   const m = d && d.M && typeof d.M === 'object' ? d.M : {};
   for (const k in m) if (!Array.isArray(m[k])) delete m[k];
   return {S: s, M: m, meta: (d && d.meta) || {}};
@@ -198,7 +199,7 @@ function installCard() {
   return `<div class="card install"><img src="icons/apple-touch-icon.png" alt=""><p><b>Instálala en tu iPhone</b><br>${how}</p><button class="x" data-act="hide-install" aria-label="Cerrar">×</button></div>`;
 }
 function home() {
-  const any = Object.keys(M).some(k => tx(k).length) || S.funds.length;
+  const any = Object.keys(M).some(k => tx(k).length) || S.funds.length || S.goals.length || S.challenges.length;
   let h = installCard();
   if (!any && !demo) {
     return h + `<h1 class="lt">Hola</h1><div class="card"><p style="font-size:17px;font-weight:600">Tres pasos para empezar</p>
@@ -381,8 +382,28 @@ const addDays = (s, n) => { const d = parseD(s); d.setDate(d.getDate() + n); ret
 const daysBetween = (a, b) => Math.round((parseD(b) - parseD(a)) / 864e5);
 const CH = {
   '52w': {name: 'Reto de las 52 semanas', n: () => 52, amt: (c, i) => (c.mode === 'down' ? 53 - i : i) * (c.mult || 1)},
-  grid: {name: 'Reto de las casillas', n: c => c.n || 30, amt: (c, i) => i * (c.mult || 1)}
+  grid: {name: 'Reto de las casillas', n: c => c.n || 30, amt: (c, i) => i * (c.mult || 1)},
+  wheel: {name: 'Ruleta semanal', n: c => c.weeks || 12, amt: (c, i) => ((c.spins || {})[i] || {}).amt || 0},
+  advent: {name: 'Calendario de adviento', n: () => 24, amt: (c, i) => ((c.items || [])[i - 1] || {}).amt || 0}
 };
+/* importes pequeños de verdad */
+const WHEEL = {mini: [0.5, 1, 1.5, 0.5, 2, 1, 3, 1.5], peq: [1, 2, 1.5, 3, 1, 2, 5, 1.5]};
+const ADV_MONEY = {mini: [0.2, 0.3, 0.5, 0.5, 0.5, 0.5, 1, 1, 1, 1, 1.5, 1.5, 0.5, 2], peq: [0.5, 1, 1, 1, 1.5, 1.5, 2, 2, 2, 2.5, 3, 3, 1, 2]};
+const ADV_LAST = {mini: 1.24, peq: 2.4};
+const ADV_TASKS = [
+  ['🚫', 'Día sin gastar nada'], ['🪙', 'Guarda las monedas que lleves en la cartera'], ['🥪', 'Lleva la comida o la merienda de casa'],
+  ['📱', 'Revisa tus suscripciones y quita una que no uses'], ['🛍️', 'Hoy, nada de compras online'], ['♻️', 'Vende o regala algo que ya no uses'],
+  ['☕', 'Hoy el café, en casa'], ['✂️', 'Haz un regalo a mano en vez de comprarlo'], ['📝', 'Apunta todo lo que gastes hoy'], ['🚶‍♀️', 'Ve andando en vez de pagar transporte']
+];
+const MONEY_ICONS = ['💝', '🪙', '🎁', '⭐', '🍬', '🧦', '🍪'];
+const shuffle = a => { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+function adventItems(tier) {
+  const money = ADV_MONEY[tier].map((amt, i) => ({icon: MONEY_ICONS[i % MONEY_ICONS.length], t: `Guarda ${eur(amt)}`, amt}));
+  const tasks = shuffle(ADV_TASKS.slice()).slice(0, 9).map(([icon, t]) => ({icon, t, amt: 0}));
+  return shuffle(money.concat(tasks)).concat([{icon: '🎄', t: `¡Nochebuena! Guarda ${eur(ADV_LAST[tier])}`, amt: ADV_LAST[tier]}]);
+}
+const adventTotal = tier => r2(sum(ADV_MONEY[tier]) + ADV_LAST[tier]);
+const weekOf = c => Math.min(c.weeks || 52, Math.max(1, Math.floor(daysBetween(c.start, TODAY) / 7) + 1));
 const chTotal = c => { const d = CH[c.type]; let t = 0; for (let i = 1; i <= d.n(c); i++) t += d.amt(c, i); return t; };
 const chSaved = c => CH[c.type] ? sum(Object.keys(c.marks).map(i => CH[c.type].amt(c, +i))) : 0;
 const chMonth = (c, k) => CH[c.type] ? sum(Object.entries(c.marks).filter(e => e[1] === k).map(e => CH[c.type].amt(c, +e[0]))) : 0;
@@ -450,8 +471,88 @@ function chBody() {
   h += '<div class="funds">' + S.challenges.map(chCard).join('') + '</div><div class="gap"></div><button class="btn" data-act="chnew">+ Nuevo reto</button>';
   return h + badgesBlock();
 }
+function wheelSVG(c) {
+  const v = WHEEL[c.tier] || WHEEL.mini, n = v.length, R = 100;
+  let g = '';
+  v.forEach((amt, i) => {
+    const a0 = i / n * 2 * Math.PI - Math.PI / 2, a1 = (i + 1) / n * 2 * Math.PI - Math.PI / 2;
+    g += `<path class="sl s${i % 4}" d="M110 110L${(110 + R * Math.cos(a0)).toFixed(2)} ${(110 + R * Math.sin(a0)).toFixed(2)}A${R} ${R} 0 0 1 ${(110 + R * Math.cos(a1)).toFixed(2)} ${(110 + R * Math.sin(a1)).toFixed(2)}Z"/>`;
+    const am = (i + .5) / n * 2 * Math.PI - Math.PI / 2, tx = 110 + R * .66 * Math.cos(am), ty = 110 + R * .66 * Math.sin(am);
+    g += `<text x="${tx.toFixed(2)}" y="${ty.toFixed(2)}" transform="rotate(${(() => { const th = (i + .5) / n * 360; return (th > 90 && th < 270 ? th + 180 : th).toFixed(1); })()} ${tx.toFixed(2)} ${ty.toFixed(2)})">${cents(amt)}€</text>`;
+  });
+  return `<div class="wheelw"><span class="pointer" aria-hidden="true"></span><svg class="wheel" id="wh-${esc(c.id)}" viewBox="0 0 220 220" aria-hidden="true" style="transform:rotate(${c.rot || 0}deg)">${g}<circle cx="110" cy="110" r="104" class="rim"/><circle cx="110" cy="110" r="17" class="hub"/></svg></div>`;
+}
+function wheelCard(c, more) {
+  const id = esc(c.id), n = c.weeks || 12, wk = weekOf(c), over = daysBetween(c.start, TODAY) >= n * 7;
+  const sp = c.spins[wk], marked = Object.keys(c.marks).length, saved = chSaved(c), v = WHEEL[c.tier] || WHEEL.mini;
+  let act;
+  if (Object.keys(c.marks).length >= n) act = `<div class="status ok">¡Reto completado! Has ahorrado ${eur(saved)}.</div>`;
+  else if (over && c.marks[wk]) act = '<div class="status">Ya han pasado todas las semanas. Toca las que te falten para girar o marcarlas.</div>';
+  else if (!sp) act = `<button class="btn primary spinbtn" data-act="spin" data-id="${id}" data-v="${wk}">Girar la ruleta · semana ${wk}</button>`;
+  else if (!c.marks[wk]) act = `<div class="pickbox"><span>Semana ${wk}:<br>te ha tocado</span><b>${eur(sp.amt)}</b><button class="pill main" data-act="chmark" data-id="${id}" data-v="${wk}">Hecho</button></div>`;
+  else act = `<div class="status ok">Semana ${wk} hecha. ¡La semana que viene, otra tirada!</div>`;
+  const cells = Array.from({length: n}, (_, i) => {
+    const k = i + 1, s1 = c.spins[k], on = !!c.marks[k];
+    const cls = (on ? ' on' : '') + (k === wk && !on ? ' now' : '') + (!s1 && k < wk ? ' miss' : '');
+    return `<button class="cell${cls}" data-act="wcell" data-id="${id}" data-v="${k}" aria-label="Semana ${k}${s1 ? ': ' + eur(s1.amt) : ''}">${s1 ? cents(s1.amt) : k}</button>`;
+  }).join('');
+  return `<article class="card chal"><div class="fund-head"><div><h3>Ruleta semanal</h3><p class="meta">${n} semanas · cada semana te toca entre ${eur(Math.min(...v))} y ${eur(Math.max(...v))}</p></div>${more}</div>
+    ${wheelSVG(c)}${act}
+    <div class="fnums"><span>${marked} de ${n} semanas</span><span>Llevas <b>${eur(saved)}</b></span></div><div class="cells">${cells}</div>
+    <p class="hint" style="margin:0">Si se te pasa una semana, toca su casilla para girar la ruleta de esa semana.</p></article>`;
+}
+function adventCard(c, more) {
+  const id = esc(c.id), y = c.year, avail = d => TODAY >= `${y}-12-${pad(d)}`;
+  const todayD = TODAY.slice(0, 7) === `${y}-12` ? +TODAY.slice(8) : 0;
+  const marked = Object.keys(c.marks).length, saved = chSaved(c), opened = Object.keys(c.opened).length;
+  const pend = Array.from({length: 24}, (_, i) => i + 1).filter(d => avail(d) && !c.opened[d]);
+  let top;
+  if (marked >= 24) top = `<div class="status ok">¡Calendario completo! Has ahorrado ${eur(saved)}. Feliz Navidad.</div>`;
+  else if (!avail(1)) top = `<div class="status">Las casillas se abren desde el 1 de diciembre de ${y}.</div>`;
+  else if (todayD && todayD <= 24 && !c.opened[todayD]) top = `<div class="pickbox"><span>¡La casilla de hoy<br>está esperando!</span><b>${todayD}</b><button class="pill main" data-act="adv" data-id="${id}" data-v="${todayD}">Abrir</button></div>`;
+  else if (pend.length) top = `<div class="status">Tienes ${pend.length} casilla${pend.length > 1 ? 's' : ''} por abrir. ¡Ponte al día!</div>`;
+  else top = '';
+  const boxes = Array.from({length: 24}, (_, i) => {
+    const d = i + 1, it = c.items[i] || {icon: '🎁', amt: 0}, op = c.opened[d], dn = c.marks[d], av = avail(d);
+    const cls = `abox b${(d * 3) % 8}` + (op ? ' open' : '') + (dn ? ' done' : '') + (!av ? ' locked' : '') + (d === todayD && !op ? ' today' : '') + (d === 24 ? ' last' : '');
+    const inner = op ? `<span class="ae">${esc(it.icon)}</span><small>${it.amt ? dec(it.amt) + ' €' : 'reto'}</small>` : `<span class="an">${d}</span>`;
+    return `<button class="${cls}" data-act="adv" data-id="${id}" data-v="${d}" aria-label="Día ${d}${op ? ': ' + esc(it.t) : av ? ', sin abrir' : ', aún cerrado'}${dn ? ', hecho' : ''}">${inner}</button>`;
+  }).join('');
+  return `<article class="card chal advent"><div class="fund-head"><div><h3>Calendario de adviento ${y}</h3><p class="meta">24 sorpresas pequeñas hasta Nochebuena · ${opened} abiertas</p></div>${more}</div>
+    ${top}<div class="agrid">${boxes}</div>
+    <div class="fnums"><span>${marked} de 24 hechas</span><span>Llevas <b>${eur(saved)}</b></span></div></article>`;
+}
+let spinning = false;
+function spin(c, week) {
+  if (spinning) return;
+  const v = WHEEL[c.tier] || WHEEL.mini, n = v.length, idx = Math.floor(Math.random() * n);
+  const target = ((360 - (idx + .5) * 360 / n) % 360 + 360) % 360, r0 = c.rot || 0;
+  const rot = r0 + 360 * 5 + ((target - (r0 % 360)) + 360) % 360;
+  const el = document.getElementById('wh-' + c.id);
+  spinning = true;
+  const btn = document.querySelector('.spinbtn'); if (btn) { btn.disabled = true; btn.textContent = 'Girando…'; }
+  const finish = () => {
+    if (!spinning) return; spinning = false;
+    c.rot = rot % 360; c.spins[week] = {amt: v[idx]};
+    save(); render(); celebrate(); toast(`¡Semana ${week}: te ha tocado ${eur(v[idx])}!`);
+  };
+  if (!el || reduced()) { finish(); return; }
+  el.style.transition = 'transform 3.6s cubic-bezier(.12,.75,.12,1)';
+  requestAnimationFrame(() => requestAnimationFrame(() => { el.style.transform = `rotate(${rot}deg)`; }));
+  el.addEventListener('transitionend', finish, {once: true});
+  setTimeout(finish, 4100);
+}
+function advSheet(c, d) {
+  const it = c.items[d - 1] || {icon: '🎁', t: 'Sorpresa', amt: 0}, dn = c.marks[d];
+  openSheet(sheetHead(`${d} de diciembre`) + `<div class="catprev"><span class="ico xl pop b${(d * 3) % 8}">${esc(it.icon)}</span></div>
+    <p class="advt">${esc(it.t)}</p><p class="lead">${it.amt ? 'Pásalo a tu hucha o a tu cuenta de ahorro y márcalo como hecho.' : 'Este día no va de dinero: es un pequeño reto. Márcalo cuando lo cumplas.'}</p>
+    ${dn ? `<button class="btn" data-act="advundo" data-id="${esc(c.id)}" data-v="${d}">Desmarcar</button>` : `<button class="btn primary" data-act="advdone" data-id="${esc(c.id)}" data-v="${d}">¡Hecho!</button>`}`);
+  sheetState = {kind: 'advent'};
+}
 function chCard(c) {
   const id = esc(c.id), more = `<button class="more" data-act="chmenu" data-id="${id}" aria-label="Opciones del reto">${DOTS}</button>`;
+  if (c.type === 'wheel') return wheelCard(c, more);
+  if (c.type === 'advent') return adventCard(c, more);
   if (c.type === 'nospend') {
     const st = nsStatus(c), name = catName('out', c.cat);
     const days = Array.from({length: c.days}, (_, i) => { const d = addDays(c.start, i); const cls = st.hit && d === st.hit.date ? 'x' : st.hit && d > st.hit.date ? '' : d <= TODAY ? 'on' : ''; return `<i class="${cls}"></i>`; }).join('');
@@ -651,30 +752,38 @@ function saveGoal() {
   if (g && g.done && !wasDone) { celebrate(); toast(`¡Meta cumplida: ${g.name}!`); } else toast(st.id ? 'Meta actualizada' : 'Meta creada');
 }
 function chNewSheet() {
+  const advY = adventYear();
   openSheet(sheetHead('Nuevo reto') + `<div class="opts">
+    <button class="opt hot" data-act="chtype" data-v="advent"><b>🎄 Calendario de adviento ${advY}</b><span>24 casillas sorpresa hasta Nochebuena: unos céntimos, un par de euros o un pequeño reto, como un día sin gastar.</span></button>
+    <button class="opt" data-act="chtype" data-v="wheel"><b>🎡 Ruleta semanal</b><span>Cada semana giras la ruleta y te toca ahorrar algo pequeño, desde 0,50 €. Nunca sabes cuánto.</span></button>
     <button class="opt" data-act="chtype" data-v="52w"><b>52 semanas</b><span>Cada semana guardas un poco más: 1 €, 2 €, 3 €… En un año juntas 1.378 €.</span></button>
     <button class="opt" data-act="chtype" data-v="grid"><b>Casillas</b><span>Un tablero de números. Tacha una casilla cuando ahorres ese importe, o deja que la app elija al azar.</span></button>
     <button class="opt" data-act="chtype" data-v="nospend"><b>Sin gastar</b><span>Unos días sin gastar en algo (comida fuera, ropa…). Se comprueba solo con tus movimientos.</span></button></div>`);
   sheetState = {kind: 'chpick'};
 }
-const CHNAMES = {'52w': '52 semanas', grid: 'Casillas', nospend: 'Sin gastar'};
+const CHNAMES = {'52w': '52 semanas', grid: 'Casillas', nospend: 'Sin gastar', wheel: 'Ruleta semanal', advent: 'Calendario de adviento'};
+const adventYear = () => { const y = +TM.slice(0, 4); return TM.slice(5) === '12' && +TODAY.slice(8) > 24 ? y + 1 : y; };
 function chConfig(type) {
   const seg = (act, opts) => `<div class="seg" data-g="1">${opts.map(([v, l]) => `<button data-act="${act}" data-v="${v}">${l}</button>`).join('')}</div>`;
   const lab = t => `<p class="hint" style="margin:0 4px 8px">${t}</p>`;
   let body = '';
   if (type === '52w') body = lab('Importe de la semana 1') + seg('chmult', [[0.5, '0,50 €'], [1, '1 €'], [2, '2 €']]) + lab('Orden') + seg('chmode', [['up', 'De menos a más'], ['down', 'De más a menos']]) + '<p class="lead" id="chinfo"></p>';
   if (type === 'grid') body = lab('Número de casillas') + seg('chn', [[20, '20'], [30, '30'], [50, '50']]) + lab('Valor de cada número') + seg('chmult', [[1, '1 €'], [2, '2 €']]) + '<p class="lead" id="chinfo"></p>';
+  if (type === 'wheel') body = lab('Importes de la ruleta') + seg('chtier', [['mini', '0,50 € – 3 €'], ['peq', '1 € – 5 €']]) + lab('Duración') + seg('chweeks', [[12, '12 semanas'], [26, '26'], [52, '52']]) + '<p class="lead" id="chinfo"></p>';
+  if (type === 'advent') body = lab('Importes') + seg('chtier', [['mini', 'Mini · hasta 2 €'], ['peq', 'Pequeños · hasta 3 €']]) + '<p class="lead" id="chinfo"></p>';
   if (type === 'nospend') body = lab('¿En qué no vas a gastar?') + '<div class="catgrid" id="chcats"></div>' + lab('Durante') + seg('chdays', [[7, '7 días'], [14, '14 días'], [30, '30 días']]) + '<p class="lead" id="chinfo">Empieza hoy. Si apuntas un gasto en esa categoría, el reto se rompe.</p>';
   openSheet(sheetHead(CHNAMES[type], 'Empezar', 'chcreate') + body);
   const fo = S.cats.out.find(c => c.id === 'o3') || S.cats.out[0] || {};
-  sheetState = {kind: 'newch', type, mult: 1, mode: 'up', n: 30, days: 14, cat: fo.id};
+  sheetState = {kind: 'newch', type, mult: 1, mode: 'up', n: 30, days: 14, cat: fo.id, tier: 'mini', weeks: 12};
   paintCh();
 }
 function paintCh() {
   const st = sheetState; if (!st || st.kind !== 'newch') return;
-  const map = {chmult: 'mult', chmode: 'mode', chn: 'n', chdays: 'days'};
+  const map = {chmult: 'mult', chmode: 'mode', chn: 'n', chdays: 'days', chtier: 'tier', chweeks: 'weeks'};
   sheet.querySelectorAll('[data-g] button').forEach(b => b.setAttribute('aria-pressed', String(st[map[b.dataset.act]]) === b.dataset.v));
   if (st.type === 'nospend') $('#chcats').innerHTML = S.cats.out.map(c => `<button data-act="chcat" data-id="${esc(c.id)}" aria-pressed="${st.cat === c.id}">${esc(c.name)}</button>`).join('');
+  else if (st.type === 'wheel') { const v = WHEEL[st.tier]; $('#chinfo').textContent = `De media, unos ${eur(Math.round(sum(v) / v.length * st.weeks))} en total: depende de la suerte (entre ${eur(Math.min(...v) * st.weeks)} y ${eur(Math.max(...v) * st.weeks)}).`; }
+  else if (st.type === 'advent') $('#chinfo').textContent = `${eur(adventTotal(st.tier))} en total repartidos en 15 casillas, y 9 días con pequeños retos sin dinero.${adventYear() === +TM.slice(0, 4) && TM.slice(5) === '12' ? ' Como ya estamos en diciembre, podrás abrir de golpe las casillas que ya han pasado.' : ''}`;
   else $('#chinfo').textContent = `En total ahorrarás ${eur(chTotal({type: st.type, mult: st.mult, mode: st.mode, n: st.n, marks: {}}))}.`;
 }
 function markCell(c, k) {
@@ -738,6 +847,36 @@ function extraAct(a, id, v, b) {
     case 'chnew': chNewSheet(); return true;
     case 'chtype': chConfig(v); return true;
     case 'chmult': sheetState.mult = +v; paintCh(); return true;
+    case 'chtier': sheetState.tier = v; paintCh(); return true;
+    case 'chweeks': sheetState.weeks = +v; paintCh(); return true;
+    case 'spin': { const c = C(); if (c) spin(c, +v); return true; }
+    case 'wcell': {
+      const c = C(); if (!c || spinning) return true; const k = +v, wk = weekOf(c);
+      if (k > wk) { toast(`La semana ${k} aún no ha llegado`); return true; }
+      if (!c.spins[k]) { const w = document.getElementById('wh-' + c.id); if (w) w.scrollIntoView({block: 'center', behavior: 'smooth'}); setTimeout(() => spin(c, k), 350); return true; }
+      if (c.marks[k]) { const m = c.marks[k]; delete c.marks[k]; save(); render(); toast('Semana desmarcada', () => { c.marks[k] = m; save(); render(); }); }
+      else markCell(c, k);
+      return true;
+    }
+    case 'adv': {
+      const c = C(); if (!c) return true; const d = +v;
+      if (TODAY < `${c.year}-12-${pad(d)}`) { toast(`Paciencia: se abre el ${d} de diciembre`); return true; }
+      if (!c.opened[d]) {
+        c.opened[d] = true; save(); render();
+        const bx = document.querySelector(`.abox[data-id="${CSS.escape(c.id)}"][data-v="${d}"]`); if (bx) bx.classList.add('justopen');
+        setTimeout(() => advSheet(c, d), reduced() ? 0 : 480);
+      } else advSheet(c, d);
+      return true;
+    }
+    case 'advdone': {
+      const c = C(); if (!c) return true; const d = +v, was = chDone(c);
+      c.marks[d] = cur; save(); closeSheet(); render();
+      const it = c.items[d - 1] || {};
+      if (!was && chDone(c)) { celebrate(); toast('¡Calendario completo! Feliz Navidad'); }
+      else { celebrate(); toast(it.amt ? `${eur(it.amt)} más ahorrados` : '¡Reto del día cumplido!'); }
+      return true;
+    }
+    case 'advundo': { const c = C(); if (!c) return true; delete c.marks[+v]; save(); closeSheet(); render(); return true; }
     case 'chmode': sheetState.mode = v; paintCh(); return true;
     case 'chn': sheetState.n = +v; paintCh(); return true;
     case 'chdays': sheetState.days = +v; paintCh(); return true;
@@ -746,6 +885,8 @@ function extraAct(a, id, v, b) {
       const st = sheetState, base = {id: uid(), type: st.type, created: TM, marks: {}};
       if (st.type === '52w') Object.assign(base, {mult: st.mult, mode: st.mode, start: TODAY});
       if (st.type === 'grid') Object.assign(base, {n: st.n, mult: st.mult});
+      if (st.type === 'wheel') Object.assign(base, {weeks: st.weeks, tier: st.tier, start: TODAY, spins: {}, rot: 0});
+      if (st.type === 'advent') Object.assign(base, {year: adventYear(), tier: st.tier, items: adventItems(st.tier), opened: {}});
       if (st.type === 'nospend') { if (!st.cat) return true; Object.assign(base, {cat: st.cat, days: st.days, start: TODAY}); }
       S.challenges.push(base); savTab = 'ch'; save(); closeSheet(); render(); toast('¡Reto empezado! Mucha suerte');
       return true;
@@ -1185,6 +1326,11 @@ function demoData() {
     {id: 'c2', type: 'grid', n: 30, mult: 1, marks: {3: TM, 7: TM, 12: addM(TM, -1), 20: TM, 25: addM(TM, -1)}, created: addM(TM, -1)},
     {id: 'c3', type: 'nospend', cat: 'o3', days: 14, start: ymd(new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() - 5)), created: TM}
   ];
+  const ws = new Date(NOW); ws.setDate(ws.getDate() - 7 * 4 - 1);
+  s.challenges.unshift({id: 'c5', type: 'wheel', weeks: 12, tier: 'mini', start: ymd(ws), spins: {1: {amt: 1}, 2: {amt: 0.5}, 3: {amt: 2}, 4: {amt: 1.5}}, marks: {1: addM(TM, -1), 2: TM, 3: TM}, rot: 0, created: TM});
+  const ay = adventYear(), adv = {id: 'c4', type: 'advent', year: ay, tier: 'mini', items: adventItems('mini'), opened: {}, marks: {}, created: TM};
+  for (let d = 1; d <= 24; d++) if (TODAY >= `${ay}-12-${pad(d + 1)}`) { adv.opened[d] = true; if (d % 4) adv.marks[d] = TM; }
+  s.challenges.unshift(adv);
   return {S: s, M: m};
 }
 
