@@ -1,7 +1,7 @@
 /* Mis cuentas — PWA. Todo se guarda en este dispositivo (IndexedDB + copia en localStorage). */
 'use strict';
 (() => {
-const VERSION = '1.1.0';
+const VERSION = '1.2.0';
 
 /* ================= utilidades ================= */
 const $ = s => document.querySelector(s);
@@ -30,10 +30,14 @@ const FREQ = {3:'Cada trimestre', 6:'Cada semestre', 12:'Cada año', 0:'Una sola
 const CHEV = '<svg class="chev" width="9" height="15" viewBox="0 0 9 15" aria-hidden="true"><path d="M1.5 1.5l6 6-6 6" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 const SHARE = '<svg class="share" width="18" height="20" viewBox="0 0 18 22" aria-label="Compartir"><path d="M9 14V2M5 6l4-4 4 4M4 9H2v11h14V9h-2" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>';
 
+const DEF_ICON = {o0:'🏠', o1:'🛒', o2:'🚌', o3:'🍝', o4:'🎬', o5:'👗', o6:'📺', o7:'📚', o8:'💪', o9:'🧾', i0:'💼', i1:'🎓', i2:'✨', i3:'🎁', i4:'💰'};
+const ICON_SET = ['🏠','🛒','🍝','☕','🍔','🥗','🍰','🍷','🚌','🚗','⛽','✈️','🚆','🎬','🎉','🎧','🎮','📺','📱','💡','📶','👗','👟','👜','💄','💅','💇‍♀️','💊','💪','🧘‍♀️','📚','✏️','🎓','💻','🐶','🐱','🌸','🪴','🎁','❤️','✨','🧾','💼','💰','🐷','📈','🏦','🏷️'];
+const ICON_WORDS = [['caf','☕'],['gim','💪'],['gym','💪'],['deport','💪'],['regal','🎁'],['viaj','✈️'],['vacacion','✈️'],['coche','🚗'],['gasol','⛽'],['mascot','🐶'],['perr','🐶'],['gat','🐱'],['bellez','💅'],['uña','💅'],['maquill','💄'],['pelu','💇‍♀️'],['farm','💊'],['salud','💊'],['médic','💊'],['medic','💊'],['libro','📚'],['estud','📚'],['univ','🎓'],['beca','🎓'],['ropa','👗'],['zapat','👟'],['bolso','👜'],['comida','🍝'],['restaur','🍝'],['cena','🍝'],['super','🛒'],['compra','🛒'],['casa','🏠'],['alquil','🏠'],['hogar','🏠'],['luz','💡'],['internet','📶'],['wifi','📶'],['móvil','📱'],['movil','📱'],['ocio','🎬'],['cine','🎬'],['fiesta','🎉'],['salir','🎉'],['música','🎧'],['musica','🎧'],['concierto','🎧'],['juego','🎮'],['suscrip','📺'],['netflix','📺'],['transp','🚌'],['bus','🚌'],['tren','🚆'],['nómina','💼'],['nomina','💼'],['sueldo','💼'],['trabaj','💼'],['clase','✏️'],['ahorro','🐷'],['invers','📈'],['banco','🏦'],['planta','🪴'],['flor','🌸'],['yoga','🧘‍♀️'],['vino','🍷'],['postre','🍰'],['dulce','🍰']];
+const guessIcon = n => { const l = (n || '').toLowerCase(); const hit = ICON_WORDS.find(([w]) => l.includes(w)); return hit ? hit[1] : '🏷️'; };
 const defaults = () => ({
   cats: {
-    in: ['Nómina','Beca','Trabajos extra','Regalos','Otros ingresos'].map((n, i) => ({id:'i'+i, name:n})),
-    out: ['Casa','Supermercado','Transporte','Comida fuera','Ocio','Ropa','Suscripciones','Estudios','Salud y deporte','Otros gastos'].map((n, i) => ({id:'o'+i, name:n}))
+    in: ['Nómina','Beca','Trabajos extra','Regalos','Otros ingresos'].map((n, i) => ({id:'i'+i, name:n, icon: DEF_ICON['i'+i]})),
+    out: ['Casa','Supermercado','Transporte','Comida fuera','Ocio','Ropa','Suscripciones','Estudios','Salud y deporte','Otros gastos'].map((n, i) => ({id:'o'+i, name:n, icon: DEF_ICON['o'+i]}))
   },
   budgets: {}, funds: [], goals: [], challenges: []
 });
@@ -60,6 +64,7 @@ function normalize(d) {
   const base = defaults();
   const s = d && d.S ? d.S : base;
   s.cats = s.cats && s.cats.in && s.cats.out ? s.cats : base.cats;
+  ['in', 'out'].forEach(t => s.cats[t].forEach(c => { if (!c.icon) c.icon = DEF_ICON[c.id] || guessIcon(c.name); }));
   s.budgets = s.budgets || {}; s.funds = Array.isArray(s.funds) ? s.funds : [];
   s.funds.forEach(f => { f.log = Array.isArray(f.log) ? f.log : []; f.base = +f.base || 0; f.amount = +f.amount || 0; f.freq = +f.freq || 0; });
   s.goals = Array.isArray(s.goals) ? s.goals : [];
@@ -107,6 +112,13 @@ window.addEventListener('pagehide', () => { if (saveT) flush(); });
 /* ================= cálculos ================= */
 const tx = k => M[k] || [];
 const catName = (t, id) => (S.cats[t].find(c => c.id === id) || {name:'Sin categoría'}).name;
+const catOf = (t, id) => { const i = S.cats[t].findIndex(c => c.id === id); return i < 0 ? {icon: '🏷️', name: 'Sin categoría', b: 'b7'} : {icon: S.cats[t][i].icon || '🏷️', name: S.cats[t][i].name, b: 'b' + ((i + (t === 'in' ? 3 : 0)) % 8)}; };
+const bubble = (t, id, extra = '') => { const c = catOf(t, id); return `<span class="ico ${c.b}${extra}" aria-hidden="true">${esc(c.icon)}</span>`; };
+const spentCat = (k, id) => sum(tx(k).filter(x => x.type === 'out' && x.cat === id).map(x => x.amt));
+/* exceso de un mes en cada categoría con límite */
+const overs = k => S.cats.out.map(c => ({c, lim: S.budgets[c.id] || 0, sp: spentCat(k, c.id)})).filter(o => o.lim > 0 && o.sp > o.lim + .004).map(o => ({...o, x: r2(o.sp - o.lim)}));
+/* lo que toca compensar este mes por haberse pasado el mes anterior */
+const compOf = (k, id) => { const lim = S.budgets[id] || 0; if (!lim) return 0; const x = spentCat(addM(k, -1), id) - lim; return x > .004 ? r2(x) : 0; };
 const savedOf = f => (f.base || 0) + sum(f.log.map(l => l.amt));
 const savedBefore = (f, k) => (f.base || 0) + sum(f.log.filter(l => l.m < k).map(l => l.amt));
 const contribIn = (f, k) => sum(f.log.filter(l => l.m === k && !l.pay).map(l => l.amt));
@@ -155,8 +167,20 @@ function render(animate) {
   const html = {home, tx: txView, save: savingsView, year: yearView, settings}[view]();
   const v = $('#view');
   v.innerHTML = html;
-  if (animate) { v.classList.remove('enter'); void v.offsetWidth; v.classList.add('enter'); }
-  if (view === 'year') drawYear();
+  v.classList.remove('enter', 'slide-l', 'slide-r');
+  if (animate && !reduced()) {
+    void v.offsetWidth;
+    v.classList.add(animate === 'l' ? 'slide-l' : animate === 'r' ? 'slide-r' : 'enter');
+    [...v.children].forEach((el, i) => el.style.setProperty('--d', Math.min(i, 10) * 35 + 'ms'));
+    v.querySelectorAll('[data-count]').forEach(countUp);
+  }
+  if (view === 'year') drawYear(!!animate);
+}
+const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+function countUp(el) {
+  const to = +el.dataset.count, pre = el.dataset.pre || '', t0 = performance.now(), dur = 750;
+  const step = t => { const p = Math.min(1, (t - t0) / dur), e = 1 - Math.pow(1 - p, 3); el.textContent = pre + eur(p < 1 ? Math.round(to * e) : to); if (p < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
 }
 
 /* ---------- Resumen ---------- */
@@ -183,14 +207,19 @@ function home() {
       <button class="btn" data-act="demo-on" style="background:var(--bg)">Ver con datos de ejemplo</button></div>` + budgetsBlock();
   }
   const s = summary(cur);
-  let capt, big, sub, cls = '';
+  const net = s.inc - s.out;                 // lo que de verdad ahorras este mes (incluye lo apartado)
+  const losing = s.inc > 0 && net < 0;       // solo esto pinta el resumen en rojo
+  const comp = sum(S.cats.out.map(c => compOf(cur, c.id)));
+  let capt, bigN, sub, cls = '';
   if (s.bud > 0) {
     const left = s.bud - s.out;
     if (left >= 0) {
-      capt = 'Te quedan'; big = eur(left); sub = `de tu presupuesto de ${eur(s.bud)}`;
-      if (cur === TM) { const d = new Date(NOW.getFullYear(), NOW.getMonth()+1, 0).getDate() - NOW.getDate() + 1; sub += ` · unos ${eur(Math.floor(left / d))} al día durante ${d} día${d > 1 ? 's' : ''}`; }
-    } else { capt = 'Te has pasado'; big = eur(-left); sub = `de tu presupuesto de ${eur(s.bud)}`; cls = ' over'; }
-  } else { capt = 'Has gastado'; big = eur(s.out); sub = 'Pon límites en Presupuesto para saber cuánto te queda'; }
+      capt = 'Te quedan'; bigN = left; sub = `de tu presupuesto de ${eur(s.bud)}`;
+      if (cur === TM) { const d = new Date(NOW.getFullYear(), NOW.getMonth()+1, 0).getDate() - NOW.getDate() + 1; sub += ` · unos ${eur(Math.floor((left - (left > comp ? comp : 0)) / d))} al día durante ${d} día${d > 1 ? 's' : ''}${comp > 0 && left > comp ? ', contando lo que toca compensar' : ''}`; }
+    } else if (losing) { capt = 'Te has pasado'; bigN = -left; sub = `de tu presupuesto de ${eur(s.bud)} y este mes gastas más de lo que entra`; cls = ' over'; }
+    else { capt = 'Te has pasado del presupuesto'; bigN = -left; sub = s.inc > 0 ? `pero sigues ahorrando ${eur(net)} este mes` : `de tu presupuesto de ${eur(s.bud)}`; cls = ' soft'; }
+  } else { capt = 'Has gastado'; bigN = s.out; sub = 'Pon límites en Presupuesto para saber cuánto te queda'; }
+  const big = `<span data-count="${r2(bigN)}">${eur(bigN)}</span>`;
   const total = Math.max(s.inc, s.out + Math.max(0, s.ap));
   const w = v => total > 0 ? Math.max(0, v) / total * 100 : 0;
   const free = Math.max(0, s.free);
@@ -202,31 +231,56 @@ function home() {
       <div><span><i class="dot" style="background:var(--fill);outline:1px solid var(--sep)"></i>Ingresos</span><b>${eur(s.inc)}</b></div>
       <div><span><i class="dot" style="background:var(--sp)"></i>Gastos</span><b>${eur(s.out)}</b></div>
       <div><span><i class="dot" style="background:var(--fund)"></i>Apartado</span><b>${eur(s.ap)}</b></div>
-      <div><span><i class="dot" style="background:var(--in)"></i>Ahorro libre</span><b${s.free < 0 ? ' style="color:var(--over)"' : ''}>${eur(s.free)}</b></div>
+      <div><span><i class="dot" style="background:var(--in)"></i>Ahorro libre</span><b${losing ? ' style="color:var(--over)"' : ''}>${eur(s.free)}</b></div>
     </div>
-    ${s.inc > 0 && s.free < 0 ? `<p class="note o">Este mes sale más de lo que entra: ${eur(-s.free)} de diferencia.</p>` : ''}
+    ${losing ? `<p class="note o">Este mes sale más de lo que entra: ${eur(-net)} de diferencia.</p>` : s.inc > 0 && s.free < 0 ? `<p class="note">Has apartado un poco más de lo que te quedaba libre, pero en total sigues ahorrando ${eur(net)}.</p>` : ''}
     ${s.inc === 0 ? '<p class="note">Aún no has apuntado ingresos este mes.</p>' : ''}
     ${s.paid > 0 ? `<p class="note">Además, ${eur(s.paid)} pagados con dinero de tus huchas.</p>` : ''}
     ${s.inc > 0 && (s.bud > 0 || s.q > 0) ? `<div class="plan">Plan: ${eur(s.inc)} de ingresos − ${eur(s.bud)} de presupuesto − ${eur(s.q)} para huchas = <b>${eur(s.inc - s.bud - s.q)} de ahorro previsto</b></div>` : ''}
   </section>
-  <p class="swipe-hint">Desliza el resumen para cambiar de mes</p>`;
+  <p class="swipe-hint">Desliza el resumen para cambiar de mes</p>` + alertsBlock(losing);
   h += budgetsBlock() + incomeBlock() + `<button class="golink" data-tab="year"><span>Ver tu ${cur.slice(0, 4)} completo</span>${CHEV}</button>`;
+  return h;
+}
+function alertsBlock(losing) {
+  const ov = overs(cur), cp = S.cats.out.map(c => ({c, x: compOf(cur, c.id)})).filter(o => o.x > 0);
+  let h = '';
+  if (ov.length) {
+    const tot = r2(sum(ov.map(o => o.x)));
+    const list = ov.map(o => `${esc(o.c.icon)} ${esc(o.c.name)} <b>+${eur(o.x)}</b>`).join(' · ');
+    h += `<div class="alert${losing ? ' o' : ''}"><p><b>${ov.length > 1 ? 'Te has pasado en ' + ov.length + ' categorías' : 'Te has pasado en una categoría'}</b></p><p>${list}</p>
+      <p class="mut">${cur >= TM ? `El mes que viene intenta gastar ${eur(tot)} menos ${ov.length > 1 ? 'en ellas' : 'ahí'} para compensar.` : `En ${esc(monthName(addM(cur, 1)).toLowerCase())} tocaba compensar ${eur(tot)}.`}</p></div>`;
+  }
+  if (cp.length) {
+    h += `<div class="alert soft"><p><b>Este mes toca compensar</b></p><p>${cp.map(o => `${esc(o.c.icon)} ${esc(o.c.name)}: ${eur(o.x)} menos`).join(' · ')}</p><p class="mut">Es lo que te pasaste en ${esc(monthName(addM(cur, -1)).toLowerCase())}. Lo verás marcado en cada burbuja.</p></div>`;
+  }
   return h;
 }
 function budgetsBlock() {
   const t = tx(cur).filter(x => x.type === 'out');
-  const spent = id => sum(t.filter(x => x.cat === id).map(x => x.amt));
   const bud = sum(Object.values(S.budgets)), out = sum(t.map(x => x.amt));
   const known = new Set(S.cats.out.map(c => c.id));
   const orphan = sum(t.filter(x => !known.has(x.cat)).map(x => x.amt));
-  let h = `<h2 class="sh">Presupuesto <span>${bud > 0 ? `${eur(out)} de ${eur(bud)}` : 'sin límites aún'}</span></h2><div class="list">`;
+  const R0 = 30, C0 = 2 * Math.PI * R0;
+  let h = `<h2 class="sh">Presupuesto <span>${bud > 0 ? `${eur(out)} de ${eur(bud)}` : 'toca una burbuja para ponerle límite'}</span></h2><div class="bubbles">`;
   h += S.cats.out.map(c => {
-    const sp = spent(c.id), lim = S.budgets[c.id] || 0, p = lim ? sp / lim : 0;
-    const v = lim ? (p > 1 ? `<span class="v o">${eur(sp)} / ${eur(lim)}</span>` : `<span class="v">${eur(sp)} / ${eur(lim)}</span>`) : `<span class="v">${sp ? eur(sp) + ' · ' : ''}sin límite</span>`;
-    return `<button class="row" data-act="budget" data-id="${esc(c.id)}"><span class="grow"><span class="line"><span>${esc(c.name)}</span>${v}</span>${lim ? `<span class="bar"><i class="${p > 1 ? 'o' : ''}" style="width:${Math.min(100, p*100)}%"></i></span>` : ''}</span>${CHEV}</button>`;
+    const sp = spentCat(cur, c.id), lim = S.budgets[c.id] || 0, p = lim ? sp / lim : 0, cp = compOf(cur, c.id), over = lim && p > 1;
+    const off = lim ? C0 * (1 - Math.min(1, p)) : C0;
+    const tgt = lim && cp ? Math.max(0, lim - cp) : 0;
+    let foot;
+    if (!lim) foot = `<span class="v">${sp ? eur(sp) + ' · ' : ''}sin límite</span>`;
+    else if (over) foot = `<span class="v o">Te pasas ${eur(sp - lim)}</span>`;
+    else if (cp) foot = `<span class="v c">${sp > tgt ? 'Ya pasas lo de compensar' : `Compensa: hasta ${eur(tgt)}`}</span>`;
+    else foot = `<span class="v">Quedan ${eur(lim - sp)}</span>`;
+    const mk = tgt ? (() => { const a = 2 * Math.PI * Math.min(1, tgt / lim) - Math.PI / 2; return `<circle class="mk" cx="${36 + R0 * Math.cos(a)}" cy="${36 + R0 * Math.sin(a)}" r="3.5"/>`; })() : '';
+    return `<button class="bub${over ? ' over' : ''}${lim ? '' : ' nolim'}" data-act="budget" data-id="${esc(c.id)}" aria-label="${esc(c.name)}: ${eur(sp)}${lim ? ' de ' + eur(lim) : ', sin límite'}">
+      <svg class="bring" viewBox="0 0 72 72" aria-hidden="true"><circle class="rb" cx="36" cy="36" r="${R0}"/>${lim ? `<circle class="rf" cx="36" cy="36" r="${R0}" stroke-dasharray="${C0.toFixed(1)}" stroke-dashoffset="${off.toFixed(1)}" style="--c:${C0.toFixed(1)}"/>` : ''}${mk}</svg>
+      ${bubble('out', c.id, ' in-ring')}
+      <b>${esc(c.name)}</b><span class="amt">${eur(sp)}${lim ? ` <small>/ ${eur(lim)}</small>` : ''}</span>${foot}</button>`;
   }).join('');
-  if (orphan) h += `<div class="row"><span class="grow"><span class="line"><span>Sin categoría</span><span class="v">${eur(orphan)}</span></span></span></div>`;
-  return h + '</div><p class="hint">El límite de cada categoría se repite todos los meses.</p>';
+  h += '</div>';
+  if (orphan) h += `<p class="hint">Además, ${eur(orphan)} en gastos sin categoría.</p>`;
+  return h + '<p class="hint">El límite de cada categoría se repite todos los meses. Toca una burbuja para cambiarlo.</p>';
 }
 function incomeBlock() {
   const t = tx(cur).filter(x => x.type === 'in');
@@ -235,7 +289,7 @@ function incomeBlock() {
   if (!tot) return h + '<p class="empty">Aún no hay ingresos este mes.</p></div>';
   const g = {}; t.forEach(x => g[x.cat] = (g[x.cat] || 0) + x.amt);
   return h + Object.entries(g).sort((a, b) => b[1] - a[1]).map(([id, v]) =>
-    `<div class="row"><span class="grow"><span class="line"><span>${esc(catName('in', id))}</span><span class="v">${eur(v)} · ${Math.round(v / tot * 100)} %</span></span><span class="bar"><i class="n" style="width:${v / tot * 100}%"></i></span></span></div>`).join('') + '</div>';
+    `<div class="row">${bubble('in', id)}<span class="grow"><span class="line"><span>${esc(catName('in', id))}</span><span class="v">${eur(v)} · ${Math.round(v / tot * 100)} %</span></span><span class="bar"><i class="n" style="width:${v / tot * 100}%"></i></span></span></div>`).join('') + '</div>';
 }
 /* ---------- Movimientos ---------- */
 function dayTitle(d) {
@@ -258,7 +312,7 @@ function txView() {
     const net = sum(g.items.map(x => x.type === 'in' ? x.amt : x.type === 'out' ? -x.amt : 0));
     return `<p class="daytitle"><span>${esc(dayTitle(g.d))}</span><span>${net ? (net > 0 ? '+' : '−') + eur(Math.abs(net)) : ''}</span></p><div class="list">` + g.items.map(x => {
       const f = x.type === 'fund', name = f ? 'Pagado con hucha' : catName(x.type, x.cat);
-      return `<button class="row tx" data-act="edit" data-id="${esc(x.id)}"><span class="ico ${f ? 'f' : x.type}" aria-hidden="true">${esc(name.charAt(0).toUpperCase())}</span><span class="grow" style="gap:0"><span class="cat">${esc(name)}</span>${x.note ? `<small>${esc(x.note)}</small>` : ''}</span><span class="a ${f ? 'f' : x.type}">${x.type === 'in' ? '+' : '−'}${eur(x.amt)}</span></button>`;
+      return `<button class="row tx" data-act="edit" data-id="${esc(x.id)}">${f ? '<span class="ico b0" aria-hidden="true">🐷</span>' : bubble(x.type, x.cat)}<span class="grow" style="gap:0"><span class="cat">${esc(name)}</span>${x.note ? `<small>${esc(x.note)}</small>` : ''}</span><span class="a ${f ? 'f' : x.type}">${x.type === 'in' ? '+' : '−'}${eur(x.amt)}</span></button>`;
     }).join('') + '</div>';
   }).join('');
 }
@@ -297,7 +351,7 @@ function settings() {
   const n = sum(Object.keys(M).map(k => tx(k).length));
   const lb = R.meta.lastBackup;
   const st = standalone() ? 'Instalada como app' : isIOS ? 'Abierta en Safari (no instalada)' : 'Abierta en el navegador';
-  const cats = t => `<div class="chips">${S.cats[t].map(c => `<span class="chip">${esc(c.name)}<button data-act="delcat" data-t="${t}" data-id="${esc(c.id)}" aria-label="Quitar ${esc(c.name)}">×</button></span>`).join('')}</div>
+  const cats = t => `<div class="chips">${S.cats[t].map(c => `<button class="chip" data-act="catedit" data-t="${t}" data-id="${esc(c.id)}"><span class="ci">${esc(c.icon || '🏷️')}</span>${esc(c.name)}</button>`).join('')}</div><p class="hint" style="margin:-6px 16px 10px">Toca una para cambiar su icono o nombre.</p>
     <div class="addrow"><input class="field" id="nc-${t}" placeholder="${t === 'out' ? 'Nueva categoría de gasto' : 'Nueva fuente de ingreso'}" maxlength="30" enterkeyhint="done"><button class="pill" data-act="addcat" data-t="${t}">Añadir</button></div>`;
   return `<h1 class="lt">Ajustes</h1>
   <h2 class="sh">Categorías de gasto</h2><div class="list">${cats('out')}</div>
@@ -305,7 +359,7 @@ function settings() {
   <h2 class="sh">Copia de seguridad</h2>
   <div class="list"><div class="row"><span class="grow"><span class="kv"><span>Última copia</span><span>${lb ? esc(fDY(lb)) : 'nunca'}</span></span></span></div>
   <button class="row" data-act="export" style="color:var(--acc)"><span class="grow">Guardar copia en Archivos</span>${CHEV}</button>
-  <label class="row" style="color:var(--in);cursor:pointer"><span class="grow">Restaurar desde una copia</span>${CHEV}<input type="file" id="import" accept="application/json,.json" hidden></label>
+  <label class="row" style="color:var(--acc);cursor:pointer"><span class="grow">Restaurar desde una copia</span>${CHEV}<input type="file" id="import" accept="application/json,.json" hidden></label>
   <button class="row" data-act="csv" style="color:var(--acc)"><span class="grow">Copiar movimientos (CSV)</span>${CHEV}</button></div>
   <p class="hint">Tus datos solo están en este dispositivo. Haz una copia de vez en cuando: si borras la app o cambias de iPhone, es la forma de recuperarlos.</p>
   <h2 class="sh">Este dispositivo</h2>
@@ -370,7 +424,7 @@ function savingsView() {
 }
 function ring(p) {
   const r = 29, c = 2 * Math.PI * r, q = Math.max(0, Math.min(1, p));
-  return `<svg class="ring" viewBox="0 0 68 68" aria-hidden="true"><circle class="rb" cx="34" cy="34" r="${r}"/><circle class="rf" cx="34" cy="34" r="${r}" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${(c * (1 - q)).toFixed(1)}"/><text x="34" y="35">${Math.round(q * 100)}%</text></svg>`;
+  return `<svg class="ring" viewBox="0 0 68 68" aria-hidden="true"><circle class="rb" cx="34" cy="34" r="${r}"/><circle class="rf" cx="34" cy="34" r="${r}" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${(c * (1 - q)).toFixed(1)}" style="--c:${c.toFixed(1)}"/><text x="34" y="35">${Math.round(q * 100)}%</text></svg>`;
 }
 function goalsBody() {
   const act = S.goals.filter(g => !g.done);
@@ -513,8 +567,10 @@ function yearView() {
 }
 const niceMax = v => { if (v <= 0) return 100; const p = Math.pow(10, Math.floor(Math.log10(v))), m = v / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p; };
 const short = v => { const a = Math.abs(v); return (v < 0 ? '−' : '') + (a >= 1000 ? (a / 1000).toLocaleString('es-ES', {maximumFractionDigits: 1}) + ' k' : String(Math.round(a))); };
-function drawYear() {
+function drawYear(anim) {
   const svg = $('#ych'); if (!svg || !YD) return;
+  const cm = $('#ycum');
+  if (anim && !reduced()) { svg.classList.add('anim'); if (cm) cm.classList.add('anim'); setTimeout(() => { svg.classList.remove('anim'); if (cm) cm.classList.remove('anim'); }, 1200); }
   if (!yro && 'ResizeObserver' in window) yro = new ResizeObserver(() => { if (view === 'year') paintYear(); });
   if (yro) { yro.disconnect(); yro.observe(svg); }
   paintYear();
@@ -552,7 +608,7 @@ function paintYear() {
     [...new Set([bot, 0, top])].forEach(v => { c += `<line class="${v === 0 && bot < 0 ? 'zero' : 'gl'}" x1="${cl}" x2="${CW}" y1="${yy(v)}" y2="${yy(v)}"/><text x="${cl - 6}" y="${yy(v) + 4}" text-anchor="end">${short(v)}</text>`; });
     if (pts.length) {
       const dd = pts.map((v, i) => `${i ? 'L' : 'M'}${xx(i)} ${yy(v)}`).join('');
-      c += `<path class="ar" d="${dd}L${xx(pts.length - 1)} ${yy(0)}L${xx(0)} ${yy(0)}Z"/><path class="ln" d="${dd}"/>`;
+      c += `<path class="ar" d="${dd}L${xx(pts.length - 1)} ${yy(0)}L${xx(0)} ${yy(0)}Z"/><path class="ln" pathLength="1" d="${dd}"/>`;
       const li = pts.length - 1;
       c += `<circle class="pt" cx="${xx(li)}" cy="${yy(pts[li])}" r="5"/><text x="${xx(li) + (li > 8 ? 6 : 0)}" y="${yy(pts[li]) - 10}" text-anchor="${li > 8 ? 'end' : li < 1 ? 'start' : 'middle'}" style="fill:var(--ink);font-weight:600">${eur(pts[li])}</text>`;
     }
@@ -629,9 +685,30 @@ function markCell(c, k) {
   else toast(`${eur(CH[c.type].amt(c, k))} ahorrados`);
 }
 
+function catSheet(t, id) {
+  const c = S.cats[t].find(x => x.id === id); if (!c) return;
+  openSheet(sheetHead(t === 'out' ? 'Categoría de gasto' : 'Fuente de ingreso', 'Guardar', 'catsave') + `<div class="catprev">${bubble(t, id, ' xl')}</div>
+    <div class="list form"><div class="row"><label for="s-cn">Nombre</label><input id="s-cn" maxlength="30" enterkeyhint="done" value="${esc(c.name)}"></div></div>
+    <p class="hint" style="margin:16px 4px 8px">Icono</p><div class="icongrid" role="group" aria-label="Icono">${ICON_SET.map(e => `<button data-act="cicon" data-v="${esc(e)}" aria-pressed="${e === c.icon}">${esc(e)}</button>`).join('')}</div>
+    <p class="err" id="s-err" role="alert"></p><button class="btn danger" data-act="catdel">Borrar ${t === 'out' ? 'categoría' : 'fuente'}</button>`);
+  sheetState = {kind: 'cat', t, id, icon: c.icon};
+}
 function extraAct(a, id, v, b) {
   const G = () => S.goals.find(g => g.id === id), C = () => S.challenges.find(c => c.id === id);
   switch (a) {
+    case 'catedit': catSheet(b.dataset.t, id); return true;
+    case 'cicon': sheetState.icon = v; sheet.querySelectorAll('[data-act=cicon]').forEach(x => x.setAttribute('aria-pressed', x.dataset.v === v)); { const pv = sheet.querySelector('.catprev .ico'); if (pv) { pv.textContent = v; pv.classList.remove('pop'); void pv.offsetWidth; pv.classList.add('pop'); } } return true;
+    case 'catsave': {
+      const st = sheetState, c = S.cats[st.t].find(x => x.id === st.id); if (!c) { closeSheet(); return true; }
+      const n = $('#s-cn').value.trim(); if (!n) { $('#s-err').textContent = 'Ponle un nombre.'; return true; }
+      if (S.cats[st.t].some(x => x !== c && x.name.toLowerCase() === n.toLowerCase())) { $('#s-err').textContent = 'Ya hay otra con ese nombre.'; return true; }
+      c.name = n; c.icon = st.icon || c.icon; save(); closeSheet(); render(); toast('Categoría guardada'); return true;
+    }
+    case 'catdel': {
+      const st = sheetState, used = Object.keys(M).reduce((n, k) => n + tx(k).filter(x => x.cat === st.id && x.type === st.t).length, 0);
+      if (used) { $('#s-err').textContent = `No se puede borrar: la usan ${used} movimiento${used > 1 ? 's' : ''}.`; return true; }
+      S.cats[st.t] = S.cats[st.t].filter(c => c.id !== st.id); delete S.budgets[st.id]; save(); closeSheet(); render(); toast('Borrada'); return true;
+    }
     case 'savtab': savTab = v; gridPick = null; try { localStorage.setItem('mc-savtab', v); } catch (e) {} render(); return true;
     case 'ysel': ySel = ySel === +v ? null : +v; paintYear(); return true;
     case 'goto-home': cur = b.dataset.k; scrollPos[view] = window.scrollY; view = 'home'; ySel = null; render(true); window.scrollTo(0, 0); return true;
@@ -777,7 +854,7 @@ function paintTxSheet() {
   sheet.querySelectorAll('.seg.type button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === st.type));
   const list = S.cats[st.type];
   if (!st.newCat && !list.some(c => c.id === st.cat)) st.cat = list.length ? list[0].id : null;
-  $('#s-cats').innerHTML = list.map(c => `<button data-act="tcat" data-id="${esc(c.id)}" aria-pressed="${!st.newCat && st.cat === c.id}">${esc(c.name)}</button>`).join('') + `<button class="newc" data-act="tnewcat" aria-pressed="${st.newCat}">+ Nueva</button>`;
+  $('#s-cats').innerHTML = list.map(c => `<button data-act="tcat" data-id="${esc(c.id)}" aria-pressed="${!st.newCat && st.cat === c.id}"><span class="ci">${esc(c.icon || '🏷️')}</span>${esc(c.name)}</button>`).join('') + `<button class="newc" data-act="tnewcat" aria-pressed="${st.newCat}">+ Nueva</button>`;
   $('#s-ncrow').hidden = !st.newCat;
 }
 function saveTx() {
@@ -790,7 +867,7 @@ function saveTx() {
     const n = $('#s-nc').value.trim();
     if (!n) { err('Ponle nombre a la nueva categoría.'); $('#s-nc').focus(); return; }
     const ex = S.cats[st.type].find(c => c.name.toLowerCase() === n.toLowerCase());
-    if (ex) cat = ex.id; else { const c = {id: uid(), name: n}; S.cats[st.type].push(c); cat = c.id; }
+    if (ex) cat = ex.id; else { const c = {id: uid(), name: n, icon: guessIcon(n)}; S.cats[st.type].push(c); cat = c.id; }
   }
   if (!cat) { err('Elige una categoría.'); return; }
   const date = $('#s-date').value || defDate(), k = date.slice(0, 7), note = $('#s-note').value.trim().slice(0, 80);
@@ -817,7 +894,8 @@ function budgetSheet(id) {
   const c = S.cats.out.find(c => c.id === id); if (!c) return;
   const sp = sum(tx(cur).filter(x => x.type === 'out' && x.cat === id).map(x => x.amt)), lim = S.budgets[id] || 0;
   sheetState = {kind: 'budget', id};
-  openSheet(sheetHead(c.name, 'Guardar', 'bsave') + `<p class="lead">Límite mensual · llevas ${eur(sp)} en ${esc(monthName(cur).toLowerCase())}</p>
+  const cp = compOf(cur, id);
+  openSheet(sheetHead(c.name, 'Guardar', 'bsave') + `<div class="catprev">${bubble('out', id, ' xl')}</div><p class="lead">Límite mensual · llevas ${eur(sp)} en ${esc(monthName(cur).toLowerCase())}${cp ? `<br>El mes pasado te pasaste ${eur(cp)}: este mes intenta no pasar de ${eur(Math.max(0, lim - cp))}.` : ''}</p>
     <div class="amtw"><input id="s-amt" inputmode="decimal" enterkeyhint="done" autocomplete="off" placeholder="0" aria-label="Límite mensual en euros" value="${lim ? dec(lim) : ''}"><span>€</span></div>
     <p class="err" id="s-err" role="alert"></p>${lim ? '<button class="btn danger" data-act="bclear">Quitar límite</button>' : ''}`, '#s-amt');
 }
@@ -941,7 +1019,7 @@ function go(tab) {
   ySel = null; view = tab; render(true);
   window.scrollTo(0, scrollPos[tab] || 0);
 }
-function setMonth(k) { cur = k; render(true); }
+function setMonth(k) { const d = k > cur ? 'l' : k < cur ? 'r' : true; cur = k; render(d); }
 document.addEventListener('click', e => {
   const tab = e.target.closest('[data-tab]');
   if (tab) { go(tab.dataset.tab); return; }
@@ -1002,7 +1080,7 @@ document.addEventListener('click', e => {
     case 'addcat': {
       const t = b.dataset.t, i = $('#nc-' + t), n = i.value.trim(); if (!n) { i.focus(); return; }
       if (S.cats[t].some(c => c.name.toLowerCase() === n.toLowerCase())) { toast('Esa categoría ya existe'); return; }
-      S.cats[t].push({id: uid(), name: n}); save(); render(); toast('Categoría añadida'); break;
+      const nc = {id: uid(), name: n, icon: guessIcon(n)}; S.cats[t].push(nc); save(); render(); catSheet(t, nc.id); break;
     }
     case 'delcat': {
       const t = b.dataset.t, used = Object.keys(M).reduce((n, k) => n + tx(k).filter(x => x.cat === id && x.type === t).length, 0);
@@ -1033,7 +1111,7 @@ document.addEventListener('keydown', e => {
   const t = e.target;
   if (!sheet.hidden && sheet.contains(t) && t.tagName === 'INPUT') {
     e.preventDefault();
-    const act = {tx: 'txsave', budget: 'bsave', fund: 'fsave', famt: 'famtok', fpay: 'fpayok', money: 'moneyok', goal: 'gsave', newch: 'chcreate'}[sheetState && sheetState.kind];
+    const act = {tx: 'txsave', budget: 'bsave', fund: 'fsave', famt: 'famtok', fpay: 'fpayok', money: 'moneyok', goal: 'gsave', newch: 'chcreate', cat: 'catsave'}[sheetState && sheetState.kind];
     const btn = act && sheet.querySelector(`[data-act="${act}"]`); if (btn) btn.click();
   } else if (t.id && t.id.startsWith('nc-')) { e.preventDefault(); const btn = document.querySelector(`[data-act=addcat][data-t="${t.id.slice(3)}"]`); if (btn) btn.click(); }
 });
@@ -1086,7 +1164,7 @@ function demoData() {
     [4, 11, 18, 25].forEach((d, j) => add('out', 'o1', 36 + ((i+j)*13) % 26, d));
     add('out', 'o2', 20, 3, 'Abono transporte'); add('out', 'o3', 14 + (i*7) % 20, 8); add('out', 'o3', 22, 21, 'Cena con amigas');
     add('out', 'o4', 18 + (i*11) % 30, 13); add('out', 'o6', 12.99, 5, 'Streaming'); add('out', 'o8', 29.9, 1, 'Gimnasio');
-    if (i % 2) add('out', 'o5', 35 + (i*9) % 40, 17); if (i === 0) add('out', 'o7', 24.5, 9, 'Apuntes y fotocopias');
+    if (i % 2) add('out', 'o5', 35 + (i*9) % 40, 17); if (i === 1) { add('out', 'o4', 48, 19, 'Concierto'); add('out', 'o3', 31, 26, 'Cumple de Lucía'); } if (i === 0) add('out', 'o7', 24.5, 9, 'Apuntes y fotocopias');
     m[k] = t;
   }
   const lg = (q, n) => Array.from({length: n}, (_, j) => ({id: uid(), m: addM(TM, -n + 1 + j), amt: q}));

@@ -1,6 +1,6 @@
 /* Service worker de Mis cuentas: la app funciona sin conexión.
    Cambia VERSION en cada despliegue para que los iPhone descarguen la versión nueva. */
-const VERSION = 'mis-cuentas-1.1.0';
+const VERSION = 'mis-cuentas-1.2.0';
 const SHELL = ['./', './index.html', './styles.css', './app.js', './manifest.webmanifest',
   './icons/apple-touch-icon.png', './icons/icon-192.png', './icons/icon-512.png', './icons/favicon-64.png'];
 
