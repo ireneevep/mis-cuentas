@@ -1,7 +1,7 @@
 /* Mis cuentas — PWA. Todo se guarda en este dispositivo (IndexedDB + copia en localStorage). */
 'use strict';
 (() => {
-const VERSION = '1.0.0';
+const VERSION = '1.1.0';
 
 /* ================= utilidades ================= */
 const $ = s => document.querySelector(s);
@@ -35,7 +35,7 @@ const defaults = () => ({
     in: ['Nómina','Beca','Trabajos extra','Regalos','Otros ingresos'].map((n, i) => ({id:'i'+i, name:n})),
     out: ['Casa','Supermercado','Transporte','Comida fuera','Ocio','Ropa','Suscripciones','Estudios','Salud y deporte','Otros gastos'].map((n, i) => ({id:'o'+i, name:n}))
   },
-  budgets: {}, funds: []
+  budgets: {}, funds: [], goals: [], challenges: []
 });
 
 /* ================= almacenamiento ================= */
@@ -62,6 +62,10 @@ function normalize(d) {
   s.cats = s.cats && s.cats.in && s.cats.out ? s.cats : base.cats;
   s.budgets = s.budgets || {}; s.funds = Array.isArray(s.funds) ? s.funds : [];
   s.funds.forEach(f => { f.log = Array.isArray(f.log) ? f.log : []; f.base = +f.base || 0; f.amount = +f.amount || 0; f.freq = +f.freq || 0; });
+  s.goals = Array.isArray(s.goals) ? s.goals : [];
+  s.goals.forEach(g => { g.log = Array.isArray(g.log) ? g.log : []; g.base = +g.base || 0; g.target = +g.target || 0; });
+  s.challenges = Array.isArray(s.challenges) ? s.challenges : [];
+  s.challenges.forEach(c => { c.marks = c.marks && typeof c.marks === 'object' ? c.marks : {}; });
   const m = d && d.M && typeof d.M === 'object' ? d.M : {};
   for (const k in m) if (!Array.isArray(m[k])) delete m[k];
   return {S: s, M: m, meta: (d && d.meta) || {}};
@@ -117,7 +121,7 @@ function summary(k) {
   const inc = sum(t.filter(x => x.type === 'in').map(x => x.amt));
   const out = sum(t.filter(x => x.type === 'out').map(x => x.amt));
   const paid = sum(t.filter(x => x.type === 'fund').map(x => x.amt));
-  const ap = sum(S.funds.map(f => contribIn(f, k)));
+  const ap = apartado(k);
   const bud = sum(Object.values(S.budgets));
   const q = sum(S.funds.map(f => quota(f, k)));
   return {inc, out, paid, ap, bud, q, free: inc - out - ap};
@@ -133,20 +137,26 @@ function refreshToday() {
 }
 
 /* ================= estado de la interfaz ================= */
-let cur = TM, view = 'home', txFilter = 'all';
+let cur = TM, view = 'home', txFilter = 'all', prevView = 'home', savTab = 'funds', ySel = null, gridPick = null;
+try { savTab = localStorage.getItem('mc-savtab') || 'funds'; } catch (e) {}
 const scrollPos = {};
 let sheetState = null;
 
 /* ================= pintar ================= */
 function render(animate) {
-  $('#month').innerHTML = esc(mName(cur)) + (cur !== TM ? '<small>Volver a hoy</small>' : '');
-  $('#top').classList.toggle('notabs', view === 'settings');
+  const st = view === 'settings';
+  $('#month').innerHTML = view === 'year' ? esc(cur.slice(0, 4)) + (cur.slice(0, 4) !== TM.slice(0, 4) ? '<small>Volver a este año</small>' : '')
+    : esc(mName(cur)) + (cur !== TM ? '<small>Volver a hoy</small>' : '');
+  $('#mnav').hidden = st; $('#ttl').hidden = !st;
+  $('#back').style.visibility = st ? 'visible' : 'hidden';
+  $('#gear').style.visibility = st ? 'hidden' : 'visible';
   $('#demo').hidden = !demo;
   document.querySelectorAll('.tabbar [data-tab]').forEach(b => { if (b.dataset.tab === view) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
-  const html = {home, tx: txView, funds: fundsView, settings}[view]();
+  const html = {home, tx: txView, save: savingsView, year: yearView, settings}[view]();
   const v = $('#view');
   v.innerHTML = html;
   if (animate) { v.classList.remove('enter'); void v.offsetWidth; v.classList.add('enter'); }
+  if (view === 'year') drawYear();
 }
 
 /* ---------- Resumen ---------- */
@@ -187,12 +197,12 @@ function home() {
   h += `<h1 class="lt">Resumen</h1>
   <section class="card hero" id="hero">
     <p class="cap">${capt}</p><p class="big${cls}">${big}</p><p class="sub">${sub}</p>
-    <div class="alloc" role="img" aria-label="Reparto de tus ingresos: gastos ${eur(s.out)}, huchas ${eur(s.ap)}, libre ${eur(free)}"><i class="g" style="width:${w(s.out)}%"></i><i class="h" style="width:${w(s.ap)}%"></i><i class="l" style="width:${w(free)}%"></i></div>
+    <div class="alloc" role="img" aria-label="Reparto de tus ingresos: gastos ${eur(s.out)}, apartado ${eur(s.ap)}, libre ${eur(free)}"><i class="g" style="width:${w(s.out)}%"></i><i class="h" style="width:${w(s.ap)}%"></i><i class="l" style="width:${w(free)}%"></i></div>
     <div class="stats">
       <div><span><i class="dot" style="background:var(--fill);outline:1px solid var(--sep)"></i>Ingresos</span><b>${eur(s.inc)}</b></div>
-      <div><span><i class="dot" style="background:var(--ink)"></i>Gastos</span><b>${eur(s.out)}</b></div>
-      <div><span><i class="dot" style="background:var(--fund)"></i>A huchas</span><b>${eur(s.ap)}</b></div>
-      <div><span><i class="dot" style="background:var(--in)"></i>Ahorro libre</span><b${s.free < 0 ? ' style="color:var(--out)"' : ''}>${eur(s.free)}</b></div>
+      <div><span><i class="dot" style="background:var(--sp)"></i>Gastos</span><b>${eur(s.out)}</b></div>
+      <div><span><i class="dot" style="background:var(--fund)"></i>Apartado</span><b>${eur(s.ap)}</b></div>
+      <div><span><i class="dot" style="background:var(--in)"></i>Ahorro libre</span><b${s.free < 0 ? ' style="color:var(--over)"' : ''}>${eur(s.free)}</b></div>
     </div>
     ${s.inc > 0 && s.free < 0 ? `<p class="note o">Este mes sale más de lo que entra: ${eur(-s.free)} de diferencia.</p>` : ''}
     ${s.inc === 0 ? '<p class="note">Aún no has apuntado ingresos este mes.</p>' : ''}
@@ -200,7 +210,7 @@ function home() {
     ${s.inc > 0 && (s.bud > 0 || s.q > 0) ? `<div class="plan">Plan: ${eur(s.inc)} de ingresos − ${eur(s.bud)} de presupuesto − ${eur(s.q)} para huchas = <b>${eur(s.inc - s.bud - s.q)} de ahorro previsto</b></div>` : ''}
   </section>
   <p class="swipe-hint">Desliza el resumen para cambiar de mes</p>`;
-  h += budgetsBlock() + incomeBlock() + yearBlock();
+  h += budgetsBlock() + incomeBlock() + `<button class="golink" data-tab="year"><span>Ver tu ${cur.slice(0, 4)} completo</span>${CHEV}</button>`;
   return h;
 }
 function budgetsBlock() {
@@ -227,17 +237,6 @@ function incomeBlock() {
   return h + Object.entries(g).sort((a, b) => b[1] - a[1]).map(([id, v]) =>
     `<div class="row"><span class="grow"><span class="line"><span>${esc(catName('in', id))}</span><span class="v">${eur(v)} · ${Math.round(v / tot * 100)} %</span></span><span class="bar"><i class="n" style="width:${v / tot * 100}%"></i></span></span></div>`).join('') + '</div>';
 }
-function yearBlock() {
-  const y = cur.slice(0, 4);
-  const ks = Array.from({length: 12}, (_, i) => `${y}-${pad(i+1)}`);
-  const d = ks.map(k => { const t = tx(k); return {k, i: sum(t.filter(x => x.type === 'in').map(x => x.amt)), o: sum(t.filter(x => x.type === 'out').map(x => x.amt)), a: sum(S.funds.map(f => contribIn(f, k)))}; });
-  const mx = Math.max(1, ...d.map(v => Math.max(v.i, v.o)));
-  const I = sum(d.map(v => v.i)), O = sum(d.map(v => v.o)), A = sum(d.map(v => v.a));
-  return `<h2 class="sh">Tu ${y} <span><i class="dot" style="background:var(--in)"></i> ingresos <i class="dot" style="background:var(--ink)"></i> gastos</span></h2>
-  <div class="card"><div class="yr">${d.map(v => `<button class="ym${v.k === cur ? ' on' : ''}" data-act="goto" data-k="${v.k}" aria-label="${esc(mName(v.k))}: ingresos ${eur(v.i)}, gastos ${eur(v.o)}"><span class="bars"><i class="bi" style="height:${v.i / mx * 100}%"></i><i class="bo" style="height:${v.o / mx * 100}%"></i></span><span>${monthName(v.k).charAt(0)}</span></button>`).join('')}</div>
-  <div class="ytot"><span>Ingresos<b>${eur(I)}</b></span><span>Gastos<b>${eur(O)}</b></span><span>A huchas<b>${eur(A)}</b></span><span>Ahorro libre<b${I - O - A < 0 ? ' style="color:var(--out)"' : ''}>${eur(I - O - A)}</b></span></div></div>`;
-}
-
 /* ---------- Movimientos ---------- */
 function dayTitle(d) {
   if (d === TODAY) return 'Hoy';
@@ -265,10 +264,10 @@ function txView() {
 }
 
 /* ---------- Huchas ---------- */
-function fundsView() {
+function fundsBody() {
   const act = S.funds.filter(f => !f.done).sort((a, b) => a.due < b.due ? -1 : 1);
   const q = sum(act.map(f => quota(f, cur))), ap = sum(S.funds.map(f => contribIn(f, cur)));
-  let h = `<h1 class="lt">Huchas</h1>`;
+  let h = '';
   h += act.length ? `<p class="fsum">En ${esc(monthName(cur).toLowerCase())} conviene apartar <b>${eur(q)}</b> · llevas <b>${eur(ap)}</b></p>`
     : `<p class="fsum">Para gastos que no llegan cada mes: matrícula, seguros, viajes, regalos… La app divide cada pago entre los meses que faltan.</p>`;
   h += '<div class="funds">' + act.map(f => {
@@ -305,9 +304,9 @@ function settings() {
   <h2 class="sh">Fuentes de ingreso</h2><div class="list">${cats('in')}</div>
   <h2 class="sh">Copia de seguridad</h2>
   <div class="list"><div class="row"><span class="grow"><span class="kv"><span>Última copia</span><span>${lb ? esc(fDY(lb)) : 'nunca'}</span></span></span></div>
-  <button class="row" data-act="export" style="color:var(--in)"><span class="grow">Guardar copia en Archivos</span>${CHEV}</button>
+  <button class="row" data-act="export" style="color:var(--acc)"><span class="grow">Guardar copia en Archivos</span>${CHEV}</button>
   <label class="row" style="color:var(--in);cursor:pointer"><span class="grow">Restaurar desde una copia</span>${CHEV}<input type="file" id="import" accept="application/json,.json" hidden></label>
-  <button class="row" data-act="csv" style="color:var(--in)"><span class="grow">Copiar movimientos (CSV)</span>${CHEV}</button></div>
+  <button class="row" data-act="csv" style="color:var(--acc)"><span class="grow">Copiar movimientos (CSV)</span>${CHEV}</button></div>
   <p class="hint">Tus datos solo están en este dispositivo. Haz una copia de vez en cuando: si borras la app o cambias de iPhone, es la forma de recuperarlos.</p>
   <h2 class="sh">Este dispositivo</h2>
   <div class="list">
@@ -317,9 +316,382 @@ function settings() {
    <div class="row"><span class="grow"><span class="kv"><span>Funciona sin conexión</span><span>${'serviceWorker' in navigator && navigator.serviceWorker.controller ? 'Sí' : 'Tras la primera carga'}</span></span></span></div>
   </div>
   <div class="gap"></div>
-  <div class="list">${demo ? '<button class="row" data-act="demo-off" style="color:var(--in)"><span class="grow">Salir de los datos de ejemplo</span></button>' : '<button class="row" data-act="demo-on" style="color:var(--in)"><span class="grow">Ver con datos de ejemplo</span></button>'}
-  <button class="row" data-act="wipe" style="color:var(--out)"><span class="grow">Borrar todos mis datos</span></button></div>
+  <div class="list">${demo ? '<button class="row" data-act="demo-off" style="color:var(--acc)"><span class="grow">Salir de los datos de ejemplo</span></button>' : '<button class="row" data-act="demo-on" style="color:var(--acc)"><span class="grow">Ver con datos de ejemplo</span></button>'}
+  <button class="row" data-act="wipe" style="color:var(--over)"><span class="grow">Borrar todos mis datos</span></button></div>
   <p class="ver">Mis cuentas ${VERSION}</p>`;
+}
+
+/* ================= v1.1: apartado, año, metas, retos, logros ================= */
+const DOTS = '<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><circle cx="5" cy="12" r="2" fill="currentColor"/><circle cx="12" cy="12" r="2" fill="currentColor"/><circle cx="19" cy="12" r="2" fill="currentColor"/></svg>';
+const addDays = (s, n) => { const d = parseD(s); d.setDate(d.getDate() + n); return ymd(d); };
+const daysBetween = (a, b) => Math.round((parseD(b) - parseD(a)) / 864e5);
+const CH = {
+  '52w': {name: 'Reto de las 52 semanas', n: () => 52, amt: (c, i) => (c.mode === 'down' ? 53 - i : i) * (c.mult || 1)},
+  grid: {name: 'Reto de las casillas', n: c => c.n || 30, amt: (c, i) => i * (c.mult || 1)}
+};
+const chTotal = c => { const d = CH[c.type]; let t = 0; for (let i = 1; i <= d.n(c); i++) t += d.amt(c, i); return t; };
+const chSaved = c => CH[c.type] ? sum(Object.keys(c.marks).map(i => CH[c.type].amt(c, +i))) : 0;
+const chMonth = (c, k) => CH[c.type] ? sum(Object.entries(c.marks).filter(e => e[1] === k).map(e => CH[c.type].amt(c, +e[0]))) : 0;
+function apartado(k) {
+  return sum(S.funds.map(f => contribIn(f, k))) + sum((S.goals || []).map(g => contribIn(g, k))) + sum((S.challenges || []).map(c => chMonth(c, k)));
+}
+function nsStatus(c) {
+  const end = addDays(c.start, c.days - 1);
+  const until = TODAY < end ? TODAY : end;
+  let hit = null;
+  if (c.start <= until) {
+    for (let k = c.start.slice(0, 7); k <= until.slice(0, 7); k = addM(k, 1))
+      for (const x of tx(k)) if (x.type === 'out' && x.cat === c.cat && x.date >= c.start && x.date <= until && (!hit || x.date < hit.date)) hit = x;
+  }
+  const day = Math.min(c.days, Math.max(0, daysBetween(c.start, TODAY) + 1));
+  return {end, hit, day, done: !hit && TODAY > end, future: TODAY < c.start};
+}
+const chDone = c => c.type === 'nospend' ? nsStatus(c).done : CH[c.type] ? Object.keys(c.marks).length >= CH[c.type].n(c) : false;
+
+function celebrate() {
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const w = document.createElement('div'); w.className = 'confetti';
+  const cols = ['#f07aae', '#ffd1e1', '#5cb98b', '#ffe08a', '#d6487f'];
+  for (let i = 0; i < 44; i++) {
+    const p = document.createElement('i');
+    p.style.left = Math.random() * 100 + '%'; p.style.background = cols[i % cols.length];
+    p.style.setProperty('--dx', (Math.random() * 140 - 70) + 'px'); p.style.setProperty('--r', (Math.random() * 720 - 360) + 'deg');
+    p.style.animationDelay = Math.random() * .35 + 's';
+    w.appendChild(p);
+  }
+  document.body.appendChild(w); setTimeout(() => w.remove(), 2400);
+}
+
+/* ---------- Ahorro: huchas, metas y retos ---------- */
+function savingsView() {
+  const tabs = [['funds', 'Huchas'], ['goals', 'Metas'], ['ch', 'Retos']];
+  return `<h1 class="lt">Ahorro</h1><div class="seg savseg" role="group" aria-label="Tipo de ahorro">${tabs.map(([v, l]) => `<button data-act="savtab" data-v="${v}" aria-pressed="${savTab === v}">${l}</button>`).join('')}</div>`
+    + (savTab === 'goals' ? goalsBody() : savTab === 'ch' ? chBody() : fundsBody());
+}
+function ring(p) {
+  const r = 29, c = 2 * Math.PI * r, q = Math.max(0, Math.min(1, p));
+  return `<svg class="ring" viewBox="0 0 68 68" aria-hidden="true"><circle class="rb" cx="34" cy="34" r="${r}"/><circle class="rf" cx="34" cy="34" r="${r}" stroke-dasharray="${c.toFixed(1)}" stroke-dashoffset="${(c * (1 - q)).toFixed(1)}"/><text x="34" y="35">${Math.round(q * 100)}%</text></svg>`;
+}
+function goalsBody() {
+  const act = S.goals.filter(g => !g.done);
+  let h = act.length
+    ? `<p class="fsum">Llevas <b>${eur(sum(act.map(g => savedOf(g))))}</b> para tus metas · en ${esc(monthName(cur).toLowerCase())} <b>${eur(sum(S.goals.map(g => contribIn(g, cur))))}</b></p>`
+    : '<p class="fsum">Ponle nombre a aquello para lo que ahorras (un viaje, un ordenador, un colchón para imprevistos) y mira cómo se va llenando.</p>';
+  h += '<div class="funds">' + act.map(g => {
+    const sv = savedOf(g), need = Math.max(0, g.target - sv), id = esc(g.id);
+    let plan = `Faltan ${eur(need)}`;
+    if (g.date) {
+      const left = diffM(cur, g.date.slice(0, 7));
+      plan = left > 0 ? `Para el ${fDY(g.date)}: aparta ${eur(need / left)} al mes` : left === 0 ? `Es este mes: faltan ${eur(need)}` : `La fecha ya pasó: faltan ${eur(need)}`;
+    }
+    return `<article class="card goalw"><div class="goal">${ring(g.target ? sv / g.target : 0)}<div style="flex:1"><h3>${esc(g.name)}</h3><p>${eur(sv)} de ${eur(g.target)}</p><p>${esc(plan)}</p></div><button class="more" data-act="gedit" data-id="${id}" aria-label="Editar ${esc(g.name)}">${DOTS}</button></div>
+      <div class="acts"><button class="pill main" data-act="gadd" data-id="${id}">Aportar</button>${contribIn(g, cur) ? `<button class="pill" data-act="gundo" data-id="${id}">Deshacer</button>` : ''}</div></article>`;
+  }).join('') + '</div><div class="gap"></div><button class="btn" data-act="gnew">+ Nueva meta</button>';
+  const dn = S.goals.filter(g => g.done);
+  if (dn.length) h += `<p class="done">Cumplidas: ${dn.map(g => `${esc(g.name)} (${eur(g.target)}) <button data-act="gdel" data-id="${esc(g.id)}">quitar</button>`).join(' · ')}</p>`;
+  return h;
+}
+function chBody() {
+  let h = S.challenges.length ? '' : '<p class="fsum">Pequeños juegos para ahorrar casi sin darte cuenta. Elige uno y ve tachando.</p>';
+  h += '<div class="funds">' + S.challenges.map(chCard).join('') + '</div><div class="gap"></div><button class="btn" data-act="chnew">+ Nuevo reto</button>';
+  return h + badgesBlock();
+}
+function chCard(c) {
+  const id = esc(c.id), more = `<button class="more" data-act="chmenu" data-id="${id}" aria-label="Opciones del reto">${DOTS}</button>`;
+  if (c.type === 'nospend') {
+    const st = nsStatus(c), name = catName('out', c.cat);
+    const days = Array.from({length: c.days}, (_, i) => { const d = addDays(c.start, i); const cls = st.hit && d === st.hit.date ? 'x' : st.hit && d > st.hit.date ? '' : d <= TODAY ? 'on' : ''; return `<i class="${cls}"></i>`; }).join('');
+    let msg;
+    if (st.hit) msg = `<div class="status ko">El ${esc(fDY(st.hit.date))} gastaste ${eur(st.hit.amt)} en ${esc(name.toLowerCase())}. No pasa nada: vuelve a intentarlo.</div><div class="acts"><button class="pill main" data-act="nsretry" data-id="${id}">Empezar de nuevo hoy</button></div>`;
+    else if (st.done) msg = `<div class="status ok">¡Reto superado! ${c.days} días sin gastar en ${esc(name.toLowerCase())}.</div>`;
+    else if (st.future) msg = `<div class="status">Empieza el ${esc(fDY(c.start))}.</div>`;
+    else msg = `<div class="status">Día ${st.day} de ${c.days}. ¡Vas genial! Termina el ${esc(fDY(st.end))}.</div>`;
+    return `<article class="card chal"><div class="fund-head"><div><h3>Sin gastar en ${esc(name)}</h3><p class="meta">${c.days} días · se comprueba solo con tus movimientos</p></div>${more}</div><div class="days" aria-hidden="true">${days}</div>${msg}</article>`;
+  }
+  const d = CH[c.type]; if (!d) return '';
+  const n = d.n(c), marked = Object.keys(c.marks).length, saved = chSaved(c), total = chTotal(c);
+  let now = 0, extra = '';
+  if (c.type === '52w') {
+    now = Math.min(52, Math.max(1, Math.floor(daysBetween(c.start, TODAY) / 7) + 1));
+    extra = c.marks[now] ? `<div class="status ok">Semana ${now} hecha.${now < 52 ? ` La siguiente: ${eur(d.amt(c, now + 1))}.` : ''}</div>`
+      : `<div class="pickbox"><span>Semana ${now}:<br>toca guardar</span><b>${eur(d.amt(c, now))}</b><button class="pill main" data-act="chmark" data-id="${id}" data-v="${now}">Hecho</button></div>`;
+  } else if (gridPick && gridPick.id === c.id && !c.marks[gridPick.n]) {
+    extra = `<div class="pickbox"><span>Hoy toca<br>guardar</span><b>${eur(d.amt(c, gridPick.n))}</b><button class="pill main" data-act="chmark" data-id="${id}" data-v="${gridPick.n}">Hecho</button></div>`;
+  } else if (marked < n) extra = `<div class="acts"><button class="pill main" data-act="chpick" data-id="${id}">Elegir casilla al azar</button></div>`;
+  if (marked >= n) extra = `<div class="status ok">¡Reto completado! Has ahorrado ${eur(total)}.</div>`;
+  const cells = Array.from({length: n}, (_, i) => {
+    const k = i + 1, on = !!c.marks[k];
+    const cls = (on ? ' on' : '') + (k === now && !on ? ' now' : '') + (gridPick && gridPick.id === c.id && gridPick.n === k ? ' pick' : '');
+    return `<button class="cell${cls}" data-act="chcell" data-id="${id}" data-v="${k}" aria-pressed="${on}" aria-label="${c.type === '52w' ? 'Semana ' + k : 'Casilla'}: ${eur(d.amt(c, k))}">${c.type === '52w' ? k : dec(d.amt(c, k))}</button>`;
+  }).join('');
+  const sub = c.type === '52w'
+    ? (c.mode === 'down' ? `De ${eur(d.amt(c, 1))} a ${eur(d.amt(c, 52))}` : `${eur(d.amt(c, 1))}, ${eur(d.amt(c, 2))}, ${eur(d.amt(c, 3))}… hasta ${eur(d.amt(c, 52))}`) + ` · total ${eur(total)}`
+    : `${n} casillas · cada una vale lo que marca · total ${eur(total)}`;
+  return `<article class="card chal"><div class="fund-head"><div><h3>${d.name}</h3><p class="meta">${sub}</p></div>${more}</div>
+    <div class="fbar"><i style="width:${saved / total * 100}%"></i></div><div class="fnums"><span>${marked} de ${n}</span><span>Llevas <b>${eur(saved)}</b></span></div>
+    ${extra}<div class="cells">${cells}</div></article>`;
+}
+
+/* ---------- Logros ---------- */
+const BADGE_ICONS = [
+  '<path d="M22 9l3.6 7.6 8.2 1-6 5.7 1.6 8.2L22 27.5l-7.4 4 1.6-8.2-6-5.7 8.2-1z" fill="var(--acc)"/>',
+  '<path d="M22 33s-10-6.2-10-12.6a5.4 5.4 0 0 1 10-2.8 5.4 5.4 0 0 1 10 2.8C32 26.8 22 33 22 33z" fill="var(--acc)"/>',
+  '<path d="M22 8c1.5 8 6 12.5 14 14-8 1.5-12.5 6-14 14-1.5-8-6-12.5-14-14 8-1.5 12.5-6 14-14z" fill="var(--acc)"/>'
+];
+function badges() {
+  const ks = Object.keys(M).filter(k => tx(k).length).sort();
+  const past = ks.filter(k => k < TM);
+  const bud = sum(Object.values(S.budgets));
+  let run = 0, best = 0;
+  if (past.length && bud > 0) for (let k = past[0]; k <= past[past.length - 1]; k = addM(k, 1)) {
+    const s = summary(k);
+    if (s.out > 0 && s.out <= bud) { run++; best = Math.max(best, run); } else run = 0;
+  }
+  return [
+    ['Primer paso', 'Apunta tu primer movimiento', ks.length > 0],
+    ['Mes en verde', 'Cierra un mes con ahorro libre', past.some(k => { const s = summary(k); return s.inc > 0 && s.free > 0; })],
+    ['Sin pasarse', 'Cierra un mes dentro del presupuesto', best >= 1],
+    ['Racha de 3', 'Tres meses seguidos sin pasarte', best >= 3],
+    ['Ahorradora', 'Ahorra el 20 % de lo que ingresas en un mes', past.some(k => { const s = summary(k); return s.inc > 0 && (s.inc - s.out) / s.inc >= .2; })],
+    ['Hucha llena', 'Completa el dinero de una hucha', S.funds.some(f => f.done || savedOf(f) >= f.amount - .004)],
+    ['Meta cumplida', 'Llega a un objetivo de ahorro', S.goals.some(g => g.done)],
+    ['Reto superado', 'Termina un reto', S.challenges.some(chDone)],
+    ['Precavida', 'Guarda una copia de seguridad', !!R.meta.lastBackup]
+  ];
+}
+function badgesBlock() {
+  const b = badges(), n = b.filter(x => x[2]).length;
+  return `<h2 class="sh">Logros <span>${n} de ${b.length}</span></h2><div class="badges">${b.map(([t, d, ok], i) =>
+    `<div class="badge${ok ? '' : ' off'}"><svg viewBox="0 0 44 44" aria-hidden="true"><circle cx="22" cy="22" r="20" fill="var(--blush)"/>${BADGE_ICONS[i % 3]}</svg><b>${t}</b><span>${d}</span>${ok ? '' : '<span class="sr" style="position:absolute;left:-9999px">(pendiente)</span>'}</div>`).join('')}</div>`;
+}
+
+/* ---------- Año ---------- */
+let YD = null, yro = null;
+function yearData(y) {
+  return Array.from({length: 12}, (_, i) => {
+    const k = `${y}-${pad(i + 1)}`, t = tx(k);
+    return {k, i: sum(t.filter(x => x.type === 'in').map(x => x.amt)), o: sum(t.filter(x => x.type === 'out').map(x => x.amt)), a: apartado(k), n: t.length};
+  });
+}
+function yearView() {
+  const y = cur.slice(0, 4), d = yearData(y); YD = d;
+  const ty = TM.slice(0, 4), last = y === ty ? +TM.slice(5) - 1 : y < ty ? 11 : -1;
+  const act = d.filter((v, i) => i <= last && v.n > 0);
+  const I = sum(d.map(v => v.i)), O = sum(d.map(v => v.o)), A = sum(d.map(v => v.a)), net = I - O;
+  let h = `<h1 class="lt">Tu ${y}</h1>`;
+  if (!d.some(v => v.n)) return h + `<div class="card"><p class="mut">Aún no hay movimientos en ${y}. Cuando apuntes algunos, aquí verás tu año de un vistazo.</p></div>`;
+  const rate = I > 0 ? Math.round(net / I * 100) : null, nm = Math.max(1, act.length);
+  h += `<section class="card hero"><p class="cap">${net >= 0 ? `En ${y} has ahorrado` : `En ${y} has gastado de más`}</p><p class="big${net < 0 ? ' over' : ''}">${eur(Math.abs(net))}</p>
+    <p class="sub">${rate !== null && net >= 0 ? `El ${rate} % de lo que has ingresado` : I > 0 ? 'Ha salido más de lo que ha entrado' : 'Aún sin ingresos apuntados'}${A > 0 ? `. De eso, ${eur(A)} están apartados en huchas, metas y retos` : ''}.</p>
+    <div class="stats" style="margin-top:16px"><div><span><i class="dot" style="background:var(--in)"></i>Ingresos</span><b>${eur(I)}</b></div><div><span><i class="dot" style="background:var(--sp)"></i>Gastos</span><b>${eur(O)}</b></div>
+    <div><span>Ingreso medio al mes</span><b>${eur(sum(act.map(v => v.i)) / nm)}</b></div><div><span>Gasto medio al mes</span><b>${eur(sum(act.map(v => v.o)) / nm)}</b></div></div></section>`;
+  h += `<h2 class="sh">Mes a mes</h2><div class="card"><div class="legend2"><span><i class="dot" style="background:var(--in)"></i>Ingresos</span><span><i class="dot" style="background:var(--sp)"></i>Gastos</span></div>
+    <svg class="chart" id="ych" height="190" role="img" aria-label="Ingresos y gastos de cada mes de ${y}"></svg><div class="ydet" id="ydet"></div></div>`;
+  h += `<h2 class="sh">Ahorro acumulado</h2><div class="card"><svg class="chart" id="ycum" height="150" role="img" aria-label="Ahorro acumulado a lo largo de ${y}"></svg></div><p class="hint">Lo que has ido sumando (ingresos menos gastos) mes tras mes.</p>`;
+  if (act.length) {
+    const best = act.reduce((a, b) => b.i - b.o > a.i - a.o ? b : a), worst = act.reduce((a, b) => b.o > a.o ? b : a);
+    const bud = sum(Object.values(S.budgets)), inB = bud > 0 ? act.filter(v => v.o <= bud).length : null;
+    h += `<h2 class="sh">Lo más destacado</h2><div class="hl">
+      <div><span>Tu mejor mes</span><b>${esc(monthName(best.k))}</b><small>ahorraste ${eur(best.i - best.o)}</small></div>
+      <div><span>El mes que más gastaste</span><b>${esc(monthName(worst.k))}</b><small>${eur(worst.o)}</small></div>
+      ${inB !== null ? `<div><span>Sin pasarte del presupuesto</span><b>${inB} de ${act.length} meses</b><small>con tus límites actuales</small></div>` : ''}
+      <div><span>Apartado</span><b>${eur(A)}</b><small>huchas, metas y retos</small></div></div>`;
+  }
+  const byCat = type => { const g = {}; Object.keys(M).filter(k => k.startsWith(y + '-')).forEach(k => tx(k).forEach(x => { if (x.type === type) g[x.cat] = (g[x.cat] || 0) + x.amt; })); return Object.entries(g).sort((a, b) => b[1] - a[1]); };
+  const ce = byCat('out');
+  if (ce.length) h += `<h2 class="sh">En qué se fue <span>${eur(O)}</span></h2><div class="list">${ce.map(([id, v]) => `<div class="row"><span class="grow"><span class="line"><span>${esc(catName('out', id))}</span><span class="v">${eur(v)} · ${Math.round(v / O * 100)} %</span></span><span class="bar"><i style="width:${v / ce[0][1] * 100}%"></i></span><small class="mut" style="font-size:13px">unos ${eur(v / nm)} al mes</small></span></div>`).join('')}</div>`;
+  const ci = byCat('in');
+  if (ci.length) h += `<h2 class="sh">De dónde vino <span>${eur(I)}</span></h2><div class="list">${ci.map(([id, v]) => `<div class="row"><span class="grow"><span class="line"><span>${esc(catName('in', id))}</span><span class="v">${eur(v)} · ${Math.round(v / I * 100)} %</span></span><span class="bar"><i class="n" style="width:${v / ci[0][1] * 100}%"></i></span></span></div>`).join('')}</div>`;
+  const py = String(+y - 1), pd = yearData(py);
+  if (pd.some(v => v.n)) {
+    const pI = sum(pd.map(v => v.i)), pO = sum(pd.map(v => v.o));
+    const dl = (a, b, goodUp) => { if (!b) return ''; const pc = Math.round((a - b) / b * 100); return `<span class="delta ${(goodUp ? pc >= 0 : pc <= 0) ? 'up' : 'dn'}">${pc > 0 ? '+' : ''}${pc} %</span>`; };
+    h += `<h2 class="sh">Comparado con ${py}</h2><div class="hl"><div><span>Ingresos</span><b>${eur(I)}</b><small>${eur(pI)} en ${py} ${dl(I, pI, true)}</small></div><div><span>Gastos</span><b>${eur(O)}</b><small>${eur(pO)} en ${py} ${dl(O, pO, false)}</small></div></div>${y === ty ? `<p class="hint">${y} aún no ha terminado.</p>` : ''}`;
+  }
+  h += `<details class="tbl"><summary>Ver los datos en una tabla</summary><table><thead><tr><th>Mes</th><th>Ingresos</th><th>Gastos</th><th>Ahorro</th></tr></thead><tbody>${d.map(v => `<tr><td>${esc(monthName(v.k).slice(0, 3))}</td><td>${eur(v.i)}</td><td>${eur(v.o)}</td><td>${eur(v.i - v.o)}</td></tr>`).join('')}<tr><td><b>Total</b></td><td><b>${eur(I)}</b></td><td><b>${eur(O)}</b></td><td><b>${eur(net)}</b></td></tr></tbody></table></details>`;
+  return h;
+}
+const niceMax = v => { if (v <= 0) return 100; const p = Math.pow(10, Math.floor(Math.log10(v))), m = v / p; return (m <= 1 ? 1 : m <= 2 ? 2 : m <= 2.5 ? 2.5 : m <= 5 ? 5 : 10) * p; };
+const short = v => { const a = Math.abs(v); return (v < 0 ? '−' : '') + (a >= 1000 ? (a / 1000).toLocaleString('es-ES', {maximumFractionDigits: 1}) + ' k' : String(Math.round(a))); };
+function drawYear() {
+  const svg = $('#ych'); if (!svg || !YD) return;
+  if (!yro && 'ResizeObserver' in window) yro = new ResizeObserver(() => { if (view === 'year') paintYear(); });
+  if (yro) { yro.disconnect(); yro.observe(svg); }
+  paintYear();
+}
+function paintYear() {
+  const svg = $('#ych'), cum = $('#ycum'); if (!svg || !YD) return;
+  const W = svg.clientWidth || 320, H = 190, pl = 36, pb = 24, pt = 8, ph = H - pb - pt;
+  const mx = niceMax(Math.max(...YD.map(v => Math.max(v.i, v.o))));
+  const gw = (W - pl) / 12, bw = Math.max(3, Math.min(11, (gw - 8) / 2));
+  const Y = v => pt + ph - (v / mx) * ph;
+  const bar = (x, v, cls) => { if (v <= 0) return ''; const top = Y(v), hh = pt + ph - top, r = Math.min(3, hh, bw / 2); return `<path class="${cls}" d="M${x} ${pt + ph}V${top + r}Q${x} ${top} ${x + r} ${top}H${x + bw - r}Q${x + bw} ${top} ${x + bw} ${top + r}V${pt + ph}Z"/>`; };
+  let g = '';
+  [0, .5, 1].forEach(t => { const yy = Y(mx * t); g += `<line class="gl" x1="${pl}" x2="${W}" y1="${yy}" y2="${yy}"/><text x="${pl - 6}" y="${yy + 4}" text-anchor="end">${short(mx * t)}</text>`; });
+  YD.forEach((v, i) => {
+    const x0 = pl + i * gw, cx = x0 + gw / 2;
+    if (ySel === i) g += `<rect class="sel" x="${x0 + 1}" y="${pt}" width="${gw - 2}" height="${ph}" rx="6"/>`;
+    g += bar(cx - bw - 1, v.i, 'bi') + bar(cx + 1, v.o, 'bo');
+    g += `<text x="${cx}" y="${H - 6}" text-anchor="middle"${ySel === i ? ' style="fill:var(--ink);font-weight:700"' : ''}>${monthName(v.k).charAt(0)}</text>`;
+    g += `<rect x="${x0}" y="0" width="${gw}" height="${H}" fill="transparent" data-act="ysel" data-v="${i}" style="cursor:pointer"><title>${esc(mName(v.k))}: ingresos ${eur(v.i)}, gastos ${eur(v.o)}</title></rect>`;
+  });
+  svg.setAttribute('viewBox', `0 0 ${W} ${H}`); svg.innerHTML = g;
+  const det = $('#ydet');
+  if (det) {
+    if (ySel === null) det.innerHTML = '<span>Toca un mes para ver sus cifras</span>';
+    else { const v = YD[ySel]; det.innerHTML = `<span><b>${esc(mName(v.k))}</b></span><span>Entró <b>${eur(v.i)}</b></span><span>Salió <b>${eur(v.o)}</b></span><span>Ahorro <b>${eur(v.i - v.o)}</b></span><button data-act="goto-home" data-k="${v.k}">Ver mes</button>`; }
+  }
+  if (cum) {
+    const CW = cum.clientWidth || 320, CH2 = 150, cl = 36, cb = 24, ct = 18, chh = CH2 - cb - ct;
+    const ty = TM.slice(0, 4), y = YD[0].k.slice(0, 4), last = y === ty ? +TM.slice(5) - 1 : y < ty ? 11 : -1;
+    let acc = 0; const pts = YD.slice(0, last + 1).map(v => (acc += v.i - v.o));
+    const lo = Math.min(0, ...pts), hi = Math.max(0, ...pts);
+    const top = hi > 0 ? niceMax(hi) : 0, bot = lo < 0 ? -niceMax(-lo) : 0, span = (top - bot) || 100;
+    const yy = v => ct + chh - (v - bot) / span * chh, xx = i => cl + (i + .5) * (CW - cl) / 12;
+    let c = '';
+    [...new Set([bot, 0, top])].forEach(v => { c += `<line class="${v === 0 && bot < 0 ? 'zero' : 'gl'}" x1="${cl}" x2="${CW}" y1="${yy(v)}" y2="${yy(v)}"/><text x="${cl - 6}" y="${yy(v) + 4}" text-anchor="end">${short(v)}</text>`; });
+    if (pts.length) {
+      const dd = pts.map((v, i) => `${i ? 'L' : 'M'}${xx(i)} ${yy(v)}`).join('');
+      c += `<path class="ar" d="${dd}L${xx(pts.length - 1)} ${yy(0)}L${xx(0)} ${yy(0)}Z"/><path class="ln" d="${dd}"/>`;
+      const li = pts.length - 1;
+      c += `<circle class="pt" cx="${xx(li)}" cy="${yy(pts[li])}" r="5"/><text x="${xx(li) + (li > 8 ? 6 : 0)}" y="${yy(pts[li]) - 10}" text-anchor="${li > 8 ? 'end' : li < 1 ? 'start' : 'middle'}" style="fill:var(--ink);font-weight:600">${eur(pts[li])}</text>`;
+    }
+    YD.forEach((v, i) => { c += `<text x="${xx(i)}" y="${CH2 - 6}" text-anchor="middle">${monthName(v.k).charAt(0)}</text>`; });
+    cum.setAttribute('viewBox', `0 0 ${CW} ${CH2}`); cum.innerHTML = c;
+  }
+}
+
+/* ---------- hojas: metas, retos, importe genérico ---------- */
+let moneyFn = null;
+function moneySheet(title, lead, fn, withSign) {
+  moneyFn = fn;
+  openSheet(sheetHead(title, 'Guardar', 'moneyok') + `<p class="lead">${lead}</p><div class="amtw"><input id="s-amt" inputmode="decimal" enterkeyhint="done" autocomplete="off" placeholder="0" aria-label="Importe"><span>€</span></div>
+    ${withSign ? '<div class="seg" style="margin:0 auto 8px;max-width:260px"><button data-act="fsign" data-v="1" aria-pressed="true">Aportar</button><button data-act="fsign" data-v="-1" aria-pressed="false">Retirar</button></div>' : ''}<p class="err" id="s-err" role="alert"></p>`, '#s-amt');
+  sheetState = {kind: 'money', sign: 1};
+}
+function goalSheet(id) {
+  const g = id ? S.goals.find(x => x.id === id) : null;
+  openSheet(sheetHead(g ? g.name : 'Nueva meta', g ? 'Guardar' : 'Crear', 'gsave') + `<div class="list form">
+    <div class="row"><label for="s-gn">Nombre</label><input id="s-gn" maxlength="40" placeholder="p. ej. Viaje a Italia" enterkeyhint="next" value="${esc(g ? g.name : '')}"></div>
+    <div class="row"><label for="s-gt">Objetivo</label><input id="s-gt" inputmode="decimal" placeholder="0 €" enterkeyhint="next" value="${g ? dec(g.target) : ''}"></div>
+    <div class="row"><label for="s-gd">Fecha (opcional)</label><input id="s-gd" type="date" value="${esc(g && g.date || '')}"></div>
+    <div class="row"><label for="s-gs">Ya ahorrado</label><input id="s-gs" inputmode="decimal" placeholder="0 €" enterkeyhint="done" value="${g ? dec(savedOf(g)) : ''}"></div></div>
+    <p class="hint" style="margin:10px 4px 0">Si pones fecha, la app te dice cuánto apartar cada mes para llegar a tiempo.</p>
+    <p class="err" id="s-err" role="alert"></p>${g ? `<button class="btn danger" data-act="gdel" data-id="${esc(g.id)}">Borrar meta</button>` : ''}`, g ? null : '#s-gn');
+  sheetState = {kind: 'goal', id: g ? g.id : null};
+}
+function saveGoal() {
+  const st = sheetState, name = $('#s-gn').value.trim(), target = num($('#s-gt').value), date = $('#s-gd').value, sv = $('#s-gs').value.trim() ? num($('#s-gs').value) : 0;
+  const err = m => { $('#s-err').textContent = m; };
+  if (!name) return err('Ponle un nombre.');
+  if (!(target > 0)) return err('Escribe cuánto quieres ahorrar.');
+  if (!(sv >= 0)) return err('Lo ya ahorrado debe ser 0 o más.');
+  let g;
+  if (st.id) { g = S.goals.find(x => x.id === st.id); if (g) { Object.assign(g, {name, target, date}); g.base = sv - sum(g.log.map(l => l.amt)); } }
+  else { g = {id: uid(), name, target, date, base: sv, log: [], created: TM, done: false}; S.goals.push(g); }
+  const wasDone = g && g.done;
+  if (g) g.done = savedOf(g) >= target - .004;
+  save(); closeSheet(); render();
+  if (g && g.done && !wasDone) { celebrate(); toast(`¡Meta cumplida: ${g.name}!`); } else toast(st.id ? 'Meta actualizada' : 'Meta creada');
+}
+function chNewSheet() {
+  openSheet(sheetHead('Nuevo reto') + `<div class="opts">
+    <button class="opt" data-act="chtype" data-v="52w"><b>52 semanas</b><span>Cada semana guardas un poco más: 1 €, 2 €, 3 €… En un año juntas 1.378 €.</span></button>
+    <button class="opt" data-act="chtype" data-v="grid"><b>Casillas</b><span>Un tablero de números. Tacha una casilla cuando ahorres ese importe, o deja que la app elija al azar.</span></button>
+    <button class="opt" data-act="chtype" data-v="nospend"><b>Sin gastar</b><span>Unos días sin gastar en algo (comida fuera, ropa…). Se comprueba solo con tus movimientos.</span></button></div>`);
+  sheetState = {kind: 'chpick'};
+}
+const CHNAMES = {'52w': '52 semanas', grid: 'Casillas', nospend: 'Sin gastar'};
+function chConfig(type) {
+  const seg = (act, opts) => `<div class="seg" data-g="1">${opts.map(([v, l]) => `<button data-act="${act}" data-v="${v}">${l}</button>`).join('')}</div>`;
+  const lab = t => `<p class="hint" style="margin:0 4px 8px">${t}</p>`;
+  let body = '';
+  if (type === '52w') body = lab('Importe de la semana 1') + seg('chmult', [[0.5, '0,50 €'], [1, '1 €'], [2, '2 €']]) + lab('Orden') + seg('chmode', [['up', 'De menos a más'], ['down', 'De más a menos']]) + '<p class="lead" id="chinfo"></p>';
+  if (type === 'grid') body = lab('Número de casillas') + seg('chn', [[20, '20'], [30, '30'], [50, '50']]) + lab('Valor de cada número') + seg('chmult', [[1, '1 €'], [2, '2 €']]) + '<p class="lead" id="chinfo"></p>';
+  if (type === 'nospend') body = lab('¿En qué no vas a gastar?') + '<div class="catgrid" id="chcats"></div>' + lab('Durante') + seg('chdays', [[7, '7 días'], [14, '14 días'], [30, '30 días']]) + '<p class="lead" id="chinfo">Empieza hoy. Si apuntas un gasto en esa categoría, el reto se rompe.</p>';
+  openSheet(sheetHead(CHNAMES[type], 'Empezar', 'chcreate') + body);
+  const fo = S.cats.out.find(c => c.id === 'o3') || S.cats.out[0] || {};
+  sheetState = {kind: 'newch', type, mult: 1, mode: 'up', n: 30, days: 14, cat: fo.id};
+  paintCh();
+}
+function paintCh() {
+  const st = sheetState; if (!st || st.kind !== 'newch') return;
+  const map = {chmult: 'mult', chmode: 'mode', chn: 'n', chdays: 'days'};
+  sheet.querySelectorAll('[data-g] button').forEach(b => b.setAttribute('aria-pressed', String(st[map[b.dataset.act]]) === b.dataset.v));
+  if (st.type === 'nospend') $('#chcats').innerHTML = S.cats.out.map(c => `<button data-act="chcat" data-id="${esc(c.id)}" aria-pressed="${st.cat === c.id}">${esc(c.name)}</button>`).join('');
+  else $('#chinfo').textContent = `En total ahorrarás ${eur(chTotal({type: st.type, mult: st.mult, mode: st.mode, n: st.n, marks: {}}))}.`;
+}
+function markCell(c, k) {
+  const was = chDone(c);
+  c.marks[k] = cur; gridPick = null;
+  save(); render();
+  if (!was && chDone(c)) { celebrate(); toast('¡Reto completado!'); }
+  else toast(`${eur(CH[c.type].amt(c, k))} ahorrados`);
+}
+
+function extraAct(a, id, v, b) {
+  const G = () => S.goals.find(g => g.id === id), C = () => S.challenges.find(c => c.id === id);
+  switch (a) {
+    case 'savtab': savTab = v; gridPick = null; try { localStorage.setItem('mc-savtab', v); } catch (e) {} render(); return true;
+    case 'ysel': ySel = ySel === +v ? null : +v; paintYear(); return true;
+    case 'goto-home': cur = b.dataset.k; scrollPos[view] = window.scrollY; view = 'home'; ySel = null; render(true); window.scrollTo(0, 0); return true;
+    case 'moneyok': {
+      let n = num($('#s-amt').value);
+      if (!n) { $('#s-err').textContent = 'Escribe un importe.'; return true; }
+      n = Math.abs(n) * ((sheetState && sheetState.sign) || 1);
+      const e = moneyFn && moneyFn(n); if (e) $('#s-err').textContent = e;
+      return true;
+    }
+    case 'gnew': goalSheet(null); return true;
+    case 'gedit': goalSheet(id); return true;
+    case 'gsave': saveGoal(); return true;
+    case 'gadd': {
+      const g = G(); if (!g) return true;
+      moneySheet(g.name, `Llevas ${eur(savedOf(g))} de ${eur(g.target)}.`, n => {
+        if (n < 0 && -n > savedOf(g) + .001) return 'No puedes retirar más de lo ahorrado.';
+        g.log.push({id: uid(), m: cur, amt: n});
+        const was = g.done; g.done = savedOf(g) >= g.target - .004;
+        save(); closeSheet(); render();
+        if (g.done && !was) { celebrate(); toast(`¡Meta cumplida: ${g.name}!`); } else toast(n > 0 ? `${eur(n)} más para ${g.name}` : `${eur(-n)} retirados de ${g.name}`);
+      }, true);
+      return true;
+    }
+    case 'gundo': { const g = G(); if (!g) return true; for (let j = g.log.length - 1; j >= 0; j--) if (g.log[j].m === cur) { g.log.splice(j, 1); break; } g.done = false; save(); render(); toast('Último aporte deshecho'); return true; }
+    case 'gdel': { const g = G(); if (!g) return true; confirmSheet('Borrar meta', `Se borrará «${esc(g.name)}» y lo que has apuntado en ella.`, 'Borrar meta', () => { S.goals.splice(S.goals.indexOf(g), 1); save(); render(); toast('Meta borrada'); }); return true; }
+    case 'chnew': chNewSheet(); return true;
+    case 'chtype': chConfig(v); return true;
+    case 'chmult': sheetState.mult = +v; paintCh(); return true;
+    case 'chmode': sheetState.mode = v; paintCh(); return true;
+    case 'chn': sheetState.n = +v; paintCh(); return true;
+    case 'chdays': sheetState.days = +v; paintCh(); return true;
+    case 'chcat': sheetState.cat = id; paintCh(); return true;
+    case 'chcreate': {
+      const st = sheetState, base = {id: uid(), type: st.type, created: TM, marks: {}};
+      if (st.type === '52w') Object.assign(base, {mult: st.mult, mode: st.mode, start: TODAY});
+      if (st.type === 'grid') Object.assign(base, {n: st.n, mult: st.mult});
+      if (st.type === 'nospend') { if (!st.cat) return true; Object.assign(base, {cat: st.cat, days: st.days, start: TODAY}); }
+      S.challenges.push(base); savTab = 'ch'; save(); closeSheet(); render(); toast('¡Reto empezado! Mucha suerte');
+      return true;
+    }
+    case 'chmenu': { const c = C(); if (!c) return true; confirmSheet('Borrar reto', 'Se borrará este reto y todo lo que has marcado en él.', 'Borrar reto', () => { S.challenges.splice(S.challenges.indexOf(c), 1); save(); render(); toast('Reto borrado'); }); return true; }
+    case 'chcell': {
+      const c = C(); if (!c) return true; const k = +v;
+      if (c.marks[k]) { const m = c.marks[k]; delete c.marks[k]; save(); render(); toast('Casilla desmarcada', () => { c.marks[k] = m; save(); render(); }); }
+      else markCell(c, k);
+      return true;
+    }
+    case 'chmark': { const c = C(); if (c) markCell(c, +v); return true; }
+    case 'chpick': {
+      const c = C(); if (!c) return true;
+      const free = Array.from({length: CH[c.type].n(c)}, (_, i) => i + 1).filter(k => !c.marks[k]);
+      if (!free.length) return true;
+      gridPick = {id: c.id, n: free[Math.floor(Math.random() * free.length)]}; render();
+      const el = document.querySelector(`.cell.pick`); if (el) el.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+      return true;
+    }
+    case 'nsretry': { const c = C(); if (!c) return true; c.start = TODAY; save(); render(); toast('¡A por ello otra vez!'); return true; }
+  }
+  return false;
 }
 
 /* ================= hoja inferior ================= */
@@ -565,7 +937,8 @@ document.addEventListener('change', e => { if (e.target.id === 'import' && e.tar
 function go(tab) {
   if (tab === view) { window.scrollTo({top: 0, behavior: 'smooth'}); return; }
   scrollPos[view] = window.scrollY;
-  view = tab; render(true);
+  if (tab === 'settings') prevView = view;
+  ySel = null; view = tab; render(true);
   window.scrollTo(0, scrollPos[tab] || 0);
 }
 function setMonth(k) { cur = k; render(true); }
@@ -576,9 +949,12 @@ document.addEventListener('click', e => {
   const a = b.dataset.act, id = b.dataset.id, v = b.dataset.v;
   const F = () => S.funds.find(f => f.id === id);
   switch (a) {
-    case 'prev': setMonth(addM(cur, -1)); break;
-    case 'next': setMonth(addM(cur, 1)); break;
-    case 'today': if (cur !== TM) setMonth(TM); else window.scrollTo({top: 0, behavior: 'smooth'}); break;
+    case 'prev': ySel = null; setMonth(addM(cur, view === 'year' ? -12 : -1)); break;
+    case 'next': ySel = null; setMonth(addM(cur, view === 'year' ? 12 : 1)); break;
+    case 'today': if (view === 'year' ? cur.slice(0, 4) !== TM.slice(0, 4) : cur !== TM) setMonth(TM); else window.scrollTo({top: 0, behavior: 'smooth'}); break;
+    case 'settings': go('settings'); break;
+    case 'back': go(prevView || 'home'); break;
+    default: if (extraAct(a, id, v, b)) return; break;
     case 'goto': setMonth(b.dataset.k); break;
     case 'filter': txFilter = v; render(); break;
     case 'close': closeSheet(); break;
@@ -657,7 +1033,7 @@ document.addEventListener('keydown', e => {
   const t = e.target;
   if (!sheet.hidden && sheet.contains(t) && t.tagName === 'INPUT') {
     e.preventDefault();
-    const act = {tx: 'txsave', budget: 'bsave', fund: 'fsave', famt: 'famtok', fpay: 'fpayok'}[sheetState && sheetState.kind];
+    const act = {tx: 'txsave', budget: 'bsave', fund: 'fsave', famt: 'famtok', fpay: 'fpayok', money: 'moneyok', goal: 'gsave', newch: 'chcreate'}[sheetState && sheetState.kind];
     const btn = act && sheet.querySelector(`[data-act="${act}"]`); if (btn) btn.click();
   } else if (t.id && t.id.startsWith('nc-')) { e.preventDefault(); const btn = document.querySelector(`[data-act=addcat][data-t="${t.id.slice(3)}"]`); if (btn) btn.click(); }
 });
@@ -719,6 +1095,17 @@ function demoData() {
     {id: 'd2', name: 'Viaje de verano', amount: 600, freq: 0, due: addM(TM, 7) + '-01', cat: 'o4', base: 0, log: lg(70, 3), created: addM(TM, -3)},
     {id: 'd3', name: 'Seguro del coche', amount: 340, freq: 12, due: addM(TM, 2) + '-20', cat: 'o2', base: 120, log: lg(50, 3).slice(0, 2), created: addM(TM, -3)},
     {id: 'd4', name: 'Libros y material', amount: 120, freq: 6, due: addM(TM, 1) + '-15', cat: 'o7', base: 40, log: lg(20, 4).slice(0, 3), created: addM(TM, -4)}
+  ];
+  s.goals = [
+    {id: 'g1', name: 'Ordenador nuevo', target: 900, date: addM(TM, 10) + '-01', base: 150, log: lg(40, 4), created: addM(TM, -4)},
+    {id: 'g2', name: 'Colchón para imprevistos', target: 1500, date: '', base: 300, log: lg(60, 6), created: addM(TM, -6)}
+  ];
+  const wk = {}; for (let n = 1; n <= 14; n++) if (n !== 9) wk[n] = addM(TM, n > 10 ? 0 : -1);
+  const st = new Date(NOW); st.setDate(st.getDate() - 7 * 14 + 2);
+  s.challenges = [
+    {id: 'c1', type: '52w', mult: 1, mode: 'up', start: ymd(st), marks: wk, created: addM(TM, -3)},
+    {id: 'c2', type: 'grid', n: 30, mult: 1, marks: {3: TM, 7: TM, 12: addM(TM, -1), 20: TM, 25: addM(TM, -1)}, created: addM(TM, -1)},
+    {id: 'c3', type: 'nospend', cat: 'o3', days: 14, start: ymd(new Date(NOW.getFullYear(), NOW.getMonth(), NOW.getDate() - 5)), created: TM}
   ];
   return {S: s, M: m};
 }

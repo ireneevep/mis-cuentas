@@ -11,8 +11,8 @@
 <meta name="apple-mobile-web-app-title" content="Mis cuentas">
 <meta name="application-name" content="Mis cuentas">
 <meta name="format-detection" content="telephone=no">
-<meta name="theme-color" content="#f2f2f7" media="(prefers-color-scheme: light)">
-<meta name="theme-color" content="#000000" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#fdf4f6" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#1a1216" media="(prefers-color-scheme: dark)">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="icon" type="image/png" href="icons/favicon-64.png">
 <link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
@@ -45,9 +45,14 @@
 <body>
 <header class="top" id="top">
   <div class="top-row">
-    <button class="icon-btn" data-act="prev" aria-label="Mes anterior"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
-    <button class="month" data-act="today" id="month" aria-live="polite"></button>
-    <button class="icon-btn" data-act="next" aria-label="Mes siguiente"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <button class="icon-btn" id="back" data-act="back" aria-label="Volver" style="visibility:hidden"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    <div class="mnav" id="mnav">
+      <button class="icon-btn" data-act="prev" aria-label="Anterior"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+      <button class="month" data-act="today" id="month" aria-live="polite"></button>
+      <button class="icon-btn" data-act="next" aria-label="Siguiente"><svg viewBox="0 0 24 24" width="22" height="22" aria-hidden="true"><path d="M9 5l7 7-7 7" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/></svg></button>
+    </div>
+    <p class="ttl" id="ttl" hidden>Ajustes</p>
+    <button class="icon-btn" id="gear" data-act="settings" aria-label="Ajustes"><svg viewBox="0 0 28 28" width="24" height="24" aria-hidden="true"><circle cx="14" cy="14" r="3.5" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M14 4v3M14 21v3M4 14h3M21 14h3M6.9 6.9l2.1 2.1M19 19l2.1 2.1M6.9 21.1L9 19M19 9l2.1-2.1" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/></svg></button>
   </div>
   <div id="net" class="net" hidden>Sin conexión · la app funciona igual y tus datos están en este dispositivo</div>
   <div id="demo" class="demo" hidden>Datos de ejemplo: no se guardan <button data-act="demo-off">Salir</button></div>
@@ -56,11 +61,11 @@
 <main id="view" tabindex="-1"><p class="loading">Cargando…</p></main>
 
 <nav class="tabbar" aria-label="Secciones">
-  <button data-tab="home" aria-current="page"><svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="9" fill="none" stroke="currentColor" stroke-width="2.4" stroke-dasharray="34 4 13 4 3 99"/></svg><span>Resumen</span></button>
+  <button data-tab="home" aria-current="page"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M5 13l9-7 9 7v9a1.5 1.5 0 0 1-1.5 1.5h-15A1.5 1.5 0 0 1 5 22z" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linejoin="round"/><path d="M14 21.5s-3.6-2.2-3.6-4.6a1.9 1.9 0 0 1 3.6-.9 1.9 1.9 0 0 1 3.6.9c0 2.4-3.6 4.6-3.6 4.6z" fill="currentColor"/></svg><span>Resumen</span></button>
   <button data-tab="tx"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M6 8h16M6 14h16M6 20h10" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg><span>Movimientos</span></button>
   <button class="add" data-act="new-tx" aria-label="Añadir movimiento"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M14 7v14M7 14h14" fill="none" stroke="currentColor" stroke-width="2.8" stroke-linecap="round"/></svg></button>
-  <button data-tab="funds"><svg viewBox="0 0 28 28" aria-hidden="true"><rect x="5" y="9" width="18" height="13" rx="4" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M11 6h6" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg><span>Huchas</span></button>
-  <button data-tab="settings"><svg viewBox="0 0 28 28" aria-hidden="true"><circle cx="14" cy="14" r="3.5" fill="none" stroke="currentColor" stroke-width="2.4"/><path d="M14 4v3M14 21v3M4 14h3M21 14h3M6.9 6.9l2.1 2.1M19 19l2.1 2.1M6.9 21.1L9 19M19 9l2.1-2.1" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/></svg><span>Ajustes</span></button>
+  <button data-tab="save"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M11 8.5c-4 2-6.5 6-6.5 9.5 0 3 2.5 5 9.5 5s9.5-2 9.5-5c0-3.5-2.5-7.5-6.5-9.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/><path d="M10 5.5c1.5 1 2.5 1.6 4 1.6s2.5-.6 4-1.6l-1.5 3h-5z" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/><path d="M14 13v7M12 14.8c0-1 1-1.5 2-1.5s2 .5 2 1.3c0 1.9-4 1.2-4 3.2 0 .8 1 1.4 2 1.4s2-.5 2-1.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>Ahorro</span></button>
+  <button data-tab="year"><svg viewBox="0 0 28 28" aria-hidden="true"><path d="M6 22V13M11.3 22V7M16.6 22v-6M22 22V10" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg><span>Año</span></button>
 </nav>
 
 <div id="scrim" hidden></div>
